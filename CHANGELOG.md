@@ -4,7 +4,7 @@ Record breaking or significant changes here. All dates are UTC.
 
 ## Unreleased - December 2026
 
-Put changes for the upcoming release here!
+- Opal fork adds a control-plane diagnostic and retries DNS on startup while keeping the forwarding guard active.
 
 - **Breaking** (Rust API): key state files' permissions are restricted to 0600 on unix and a
   comparable ACL on Windows. Existing files' permissions will be changed on access; if this fails

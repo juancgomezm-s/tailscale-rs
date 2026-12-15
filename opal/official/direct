@@ -1,0 +1,15 @@
+#!/bin/sh
+# Test the production IPK from a Linux machine with qemu-user. No network changes.
+set -eu
+[ "$#" = 1 ] || { echo 'usage: direct PACKAGE.ipk' >&2; exit 2; }
+umask 077
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+tar -xOzf "$1" ./data.tar.gz >"$work/data.tar.gz"
+tar -xOzf "$work/data.tar.gz" ./usr/libexec/opal-rs/gateway >"$work/gateway"
+chmod 700 "$work/gateway"
+if grep -aEq '10\.77\.0\.1:18080|control\.opal\.test:18080|OPAL_LAB_|proxy\.opal\.test' "$work/gateway"; then
+    echo 'Lab binary refused' >&2
+    exit 2
+fi
+timeout 75 qemu-mipsel -cpu 24Kc "$work/gateway" --diagnose

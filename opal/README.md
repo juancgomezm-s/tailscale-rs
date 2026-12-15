@@ -58,3 +58,5 @@ La compilación para Opal reserva 16 KiB de recepción y 16 KiB de envío por so
 La [fase 4](gateway/README.md) añade el gateway IPv4 y la prueba de cierre de tráfico en una VM aislada.
 
 La [fase 5](openwrt/README.md) empaqueta el cliente IPv4 para GL.iNet 4.8.5 con procd, fw3 y rollback.
+
+La [fase 6](official/README.md) añade `opalctl diagnose`, recuperación tras fallos de DNS y pruebas de resolución TCP y UDP. La autenticación oficial sigue pendiente.

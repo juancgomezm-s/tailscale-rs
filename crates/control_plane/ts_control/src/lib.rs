@@ -11,6 +11,9 @@ pub const PKG_VERSION: &str = if let Some(version) = option_env!("CARGO_PKG_VERS
     ""
 };
 
+#[cfg(feature = "opal-dns")]
+pub use ts_http_util::opal_dns;
+
 pub mod client;
 mod config;
 mod control_dialer;

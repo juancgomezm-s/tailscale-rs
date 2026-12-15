@@ -10,7 +10,7 @@ def require(condition, message):
 
 
 def check(router, peer, cold):
-    for tag in ("GL 4.8.5", "arch mips_siflower 10", "PRODUCTION_OK", "AUTH_PENDING",
+    for tag in ("GL 4.8.5", "arch mips_siflower 10", "PRODUCTION_OK", "DNS_WAIT", "DNS_RECOVERED", "DIAGNOSTIC_OK", "AUTH_PENDING",
                 "REGISTERED", "WARM", "DNS_OK", "RELOAD_OK", "BLOCKED lan", "BLOCKED guest",
                 "RESPAWN_OK", "BOOT_OK", "ROLLBACK_OK", "RESULT=0"):
         require(router.splitlines().count(tag) == 1, tag)
@@ -25,7 +25,18 @@ def check(router, peer, cold):
         retries = re.findall(fr"^PASS {proto} source=203\.0\.113\.2 frames=32 retries=(\d+)$", router, re.M)
         require(len(retries) == 10, proto)
         print(proto, "10 sessions, application retries", sum(map(int, retries)))
-    require("PASS udp source=203.0.113.2 frames=2 " in router, "DNS redirect")
+        require(re.search(fr'iifname "external" {proto} dport 53 counter packets [1-9]\d* bytes', peer), "DNS on exit")
+        for ns in ("lan", "guest"):
+            require(f"DNS_RESPAWN {ns} {proto}" in router, "DNS after restart")
+            require(f"DNS_BLOCKED {ns} {proto}" in router, "DNS fail-closed")
+        require(f'iifname "eth0" {proto} dport 53 counter packets 0 bytes 0' in peer, "DNS leak")
+        for dst in ("192.168.8.1", "192.168.9.1", "192.0.2.53"):
+            for answer in ("NXDOMAIN", "198.18.0.10"):
+                require(router.count(f"DNS {proto} dst={dst} {answer}") >=
+                        (2 if dst == "192.0.2.53" else 1), "DNS answer")
+    require(peer.count("from 203.0.113.2") >= 22, "DNS via exit")
+    require(len(re.findall(r"^DNS (tcp|udp) dst=", router, re.M)) == 22, "DNS count")
+    print("PASS DNS startup, UDP/TCP, NXDOMAIN, NAT and fail-closed")
     require("PASS tcp source=192.168.8.2 frames=1 " in router, "WAN restoration")
     require(re.search(r"^SwapTotal:\s+0 kB$", router, re.M), "swap")
     samples = re.findall(r"^MEM (\w+) (\d+) (\d+) (\d+)$", router, re.M)
@@ -34,9 +45,12 @@ def check(router, peer, cold):
         require(rss and max(rss) <= limit * 1024, stage)
         print(stage, "maximum RSS KiB", max(rss))
     require(all(int(s) == 0 for _, _, _, s in samples), "VmSwap")
+    for phase in ("wait", "auth", "respawn", "boot"):
+        require(any(phase == s for s, _, _, _ in samples), phase)
+    require(max(int(hwm) for _, _, hwm, _ in samples) <= 25 * 1024, "overall peak")
     peak = re.search(r"^VmHWM:\s+(\d+) kB$", router, re.M)
     require(peak and int(peak[1]) <= 25 * 1024, "high-water mark")
-    print("process peak KiB", peak[1])
+    print("process peak KiB", max([int(peak[1])] + [int(h) for _, _, h, _ in samples]))
     for tag in ("BOOT_OFFLINE_OK", "OFFLINE_ROLLBACK_OK", "COLD_RESULT=0"):
         require(tag in cold.splitlines(), tag)
     print("PASS lifecycle, isolation and rollback")

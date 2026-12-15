@@ -18,7 +18,7 @@ opal/gateway/test
 python3 opal/openwrt/package.py
 out=target/mipsel-unknown-linux-musl/opal
 mkdir -p "$work"/{src,m/{usr/{libexec,lib,sbin,share},dev,tmp,run,sys,proc,overlay}}
-cp "$out"/opal-rs_0.5.0-1_mips_siflower.ipk "$work/m/prod.ipk"
+cp "$out"/opal-rs_0.6.0-1_mips_siflower.ipk "$work/m/prod.ipk"
 git archive HEAD | tar xf - -C "$work/src"
 # Keep HTTP key discovery and the peer authorization handoff in the disposable build.
 (
@@ -28,10 +28,11 @@ git archive HEAD | tar xf - -C "$work/src"
     features=opal-gateway,ts_control/insecure-keyfetch
     CARGO_PROFILE_DEV_DEBUG=0 cargo build --locked -p tailscale --features "$features" --bin opal-gateway
     cp target/debug/opal-gateway "$work/peer"
+    sed -i "s@10.77.0.1:18080@control.opal.test:18080@g" opal/gateway/main.rs
     sed -i "s@--features opal-gateway @--features $features @" opal/gateway/build
     opal/gateway/build
     python3 opal/openwrt/package.py --lab "$out/opal-gateway.static"
-    cp "$out"/opal-rs_0.5.0-lab1_mips_siflower.ipk "$work/m/lab.ipk"
+    cp "$out"/opal-rs_0.6.0-lab1_mips_siflower.ipk "$work/m/lab.ipk"
 )
 lab=$PWD/opal/openwrt/lab
 gw=$PWD/opal/gateway
@@ -41,9 +42,9 @@ gl=$GL_ROOT
 cp -a "$gl"/{bin,sbin,etc,lib} m/
 cp -a "$gl"/usr/{bin,libexec} m/usr/
 cp -a "$gl"/usr/lib/{*.so*,opkg,iptables} m/usr/lib/
-cp -a "$gl"/usr/sbin/{ip*tables*,xtables*} m/usr/sbin/
+cp -a "$gl"/usr/sbin/{ip*tables*,xtables*,dnsmasq} m/usr/sbin/
 cp -a "$gl"/usr/share/libubox m/usr/share/
-rm -f m/usr/lib/{libgio,libstdc++,libxml2,libglib,libntfs,libgetdns,libgcrypt,libgmp}*.so*
+rm -f m/usr/lib/{libgio,libstdc++,libxml2,libglib,libntfs,libgetdns,libgcrypt}*.so*
 ln -s tmp m/var
 rm -rf m/lib/modules m/etc/rc.d m/etc/modules.d m/etc/modules-boot.d m/etc/hotplug.d m/etc/uci-defaults
 mkdir -p m/etc/{rc.d,modules.d,modules-boot.d,hotplug.d} m/lib/modules/"$v"
@@ -79,18 +80,18 @@ cp "$lab"/peer-init x/init
 touch x/opal-lab-only
 gcc -static -Os -s "$gw"/tun.c -o x/bin/tun
 gcc -static -Os -s "$gw"/check.c -o x/bin/check
-sed 's/htons(9321)/htons(53)/' "$gw"/check.c >dns.c
-gcc -static -Os -s dns.c -o x/dns
-sed 's/198.18.0.10/192.168.8.1/' dns.c >local.c
+cp "$(command -v dnsmasq)" x/bin/
+echo 'nobody:x:65534:65534:nobody:/:/bin/sh' >x/etc/passwd
+echo 'nogroup:x:65534:' >x/etc/group
 "$gw"/../cc -static -Os -s "$gw"/check.c -o m/check
-"$gw"/../cc -static -Os -s local.c -o m/dns
-for f in x/bin/{ip,nft} x/peer; do
+"$gw"/../cc -static -Os -s -Wall -Wextra -Werror "$lab"/dns.c -o m/dns
+for f in x/bin/{ip,nft,dnsmasq} x/peer; do
     ldd "$f" | awk '$2=="=>"{print $3}' | xargs -I% cp -L % x/lib/x86_64-linux-gnu/
 done
 cp -L /lib64/ld-linux-x86-64.so.2 x/lib64/
 (cd x; find . | cpio --quiet -o -H newc) >xi
 (cd m; find . | cpio --quiet -o -H newc | gzip -1) >mi.gz
-python3 "$lab/pair.py" "$logdir/phase5"
+python3 "$lab/pair.py" "$logdir/phase6"
 cp -a m cold
 "$lab/cold-prepare" cold
 (cd cold; find . | cpio --quiet -o -H newc | gzip -1) >cold.gz
@@ -99,5 +100,5 @@ if [[ -n "${QEMU_ROM:-}" ]]; then rom=(-L "$QEMU_ROM"); fi
 timeout 90 qemu-system-mipsel "${rom[@]}" -M malta -cpu 24Kf -m 128 -kernel "$M_KERNEL" \
     -append 'console=ttyS0,115200 rdinit=/init panic=1 random.trust_cpu=on quiet' \
     -initrd cold.gz -no-reboot -nodefaults -display none -serial stdio -nic none \
-    -device e1000,romfile= >"$logdir/phase5.cold" 2>&1
-python3 "$lab/check.py" "$logdir/phase5"
+    -device e1000,romfile= >"$logdir/phase6.cold" 2>&1
+python3 "$lab/check.py" "$logdir/phase6"

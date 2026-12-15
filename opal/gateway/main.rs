@@ -4,10 +4,60 @@ use std::{env, error::Error, os::unix::fs::PermissionsExt, time::Duration};
 use tailscale::{AuthState, Config, Device};
 use ts_runtime::gateway::{MODE, Mode};
 
+async fn resolves(url: &url::Url) -> bool {
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    let Some(port) = url.port_or_known_default() else {
+        return false;
+    };
+    ts_control::opal_dns::lookup(host, port)
+        .await
+        .is_ok_and(|addrs| !addrs.is_empty())
+}
+
+// Only transient keys. Do not register, write state or touch the TUN.
+async fn diagnose() -> Result<(), Box<dyn Error>> {
+    let url = &ts_control::DEFAULT_CONTROL_SERVER;
+    if !resolves(url).await {
+        return Err("DNS_FAILED".into());
+    }
+    println!("DNS_OK");
+    ts_control::client::fetch_control_key(url)
+        .await
+        .map_err(|_| "CONTROL_KEY_FAILED")?;
+    println!("HTTPS_KEY_OK");
+    let state = ts_keys::NodeState::generate();
+    let _connection = ts_control::ControlDialer::default()
+        .full_connect_next(url, &state.machine_keys)
+        .await
+        .map_err(|_| "CONTROL_HANDSHAKE_FAILED")?;
+    println!("NOISE_OK");
+    Ok(())
+}
+
+async fn wait_for_dns(url: &url::Url) -> Result<(), Box<dyn Error>> {
+    let marker = "/var/run/opal-rs/dns-wait";
+    std::fs::write(marker, b"1")?;
+    let mut delay = 1;
+    // Keep one lookup in flight. Do not exhaust procd respawns during WAN startup.
+    while !resolves(url).await {
+        tokio::time::sleep(Duration::from_secs(delay)).await;
+        delay = (delay * 2).min(30);
+    }
+    std::fs::remove_file(marker)?;
+    Ok(())
+}
+
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn Error>> {
     let args = env::args().skip(1).collect::<Vec<_>>();
     let mode = match args.as_slice() {
+        [s] if s == "--diagnose" => {
+            return tokio::time::timeout(Duration::from_secs(60), diagnose())
+                .await
+                .map_err(|_| "CONTROL_TIMEOUT")?;
+        }
         [s] if s == "--exit" => Mode::Exit,
         [s, addr] if s == "--via" => {
             let ip: std::net::Ipv4Addr = addr.parse()?;
@@ -16,7 +66,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             }
             Mode::Via(ip)
         }
-        _ => return Err("use --via 100.x.y.z or --exit".into()),
+        _ => return Err("use --via 100.x.y.z or --exit or --diagnose".into()),
     };
     MODE.set(mode).unwrap();
     let dir =
@@ -34,8 +84,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
         }
         .into(),
     );
-    let dev = Device::new(&cfg, None).await?;
     let managed = env::var_os("OPAL_MANAGED").is_some() && matches!(mode, Mode::Via(_));
+    if managed {
+        wait_for_dns(&cfg.control_server_url).await?;
+    }
+    let dev = Device::new(&cfg, None).await?;
     let auth = std::path::Path::new("/var/run/opal-rs/auth-url");
     let mut last = None;
     let mut online = None;

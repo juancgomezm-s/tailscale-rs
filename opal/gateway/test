@@ -10,7 +10,7 @@ for f in "$bin" "$out/opal-tun"; do
     if readelf -l "$f" | grep -q INTERP || readelf -d "$f" | grep -q NEEDED; then exit 1; fi
     wc -c "$f"
 done
-if grep -aq '10.77.0.1:18080' "$bin"; then exit 1; fi
+if grep -aEq '10\.77\.0\.1:18080|control\.opal\.test:18080|OPAL_LAB_|proxy\.opal\.test' "$bin"; then exit 1; fi
 test "$(wc -c < "$bin")" -lt 8000000
 state=$(mktemp -d)
 trap 'rm -rf "$state"' EXIT

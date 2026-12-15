@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# An HTTPS-proxy lab must not change the installed build or its trust store.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+: "${HTTPS_PROXY:?}" "${CODEX_PROXY_CERT:?}" "${M_KERNEL:?}" "${M_MODROOT:?}" "${GL_ROOT:?}"
+unset CARGO_TARGET_DIR
+mkdir -p target/opal-vm
+work=$(mktemp -d "$PWD/target/opal-vm/official.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+git archive HEAD | tar xf - -C "$work"
+cd "$work"
+touch .opal-disposable
+python3 opal/official/adapt.py
+opal/build
+opal/official/boot target/mipsel-unknown-linux-musl/opal/opal-probe.static

@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+set -euo pipefail
+lab=$(cd "$(dirname "$0")" && pwd)
+: "${GL_ROOT:?}" "${M_KERNEL:?}" "${M_MODROOT:?}" "${HTTPS_PROXY:?}" "${CODEX_PROXY_CERT:?}"
+work=$(mktemp -d "$PWD/vm.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+mkdir -p "$work"/m/{usr/{libexec,lib,sbin},dev,tmp,run,sys,proc,etc}
+cp "$1" "$work/m/probe"
+cd "$work"
+cp -a "$GL_ROOT"/{bin,sbin,lib} m/
+cp -a "$GL_ROOT"/etc/{passwd,group,glversion,resolv.conf} m/etc/
+cp -a "$GL_ROOT"/usr/bin m/usr/
+cp -a "$GL_ROOT"/usr/libexec/ip-full m/usr/libexec/
+cp -a "$GL_ROOT"/usr/lib/*.so* m/usr/lib/
+cp -a "$GL_ROOT"/usr/sbin/dnsmasq m/usr/sbin/
+rm -rf m/lib/modules
+v=6.1.0-50-4kc-malta
+mkdir -p "m/lib/modules/$v"
+cp "$M_MODROOT/lib/modules/$v/kernel/drivers/net/ethernet/intel/e1000/e1000.ko" "m/lib/modules/$v/"
+ln -s tmp m/var
+cp "$lab/init" m/init
+cp "$CODEX_PROXY_CERT" m/lab.pem
+touch m/opal-lab-only
+(cd m; find . | cpio --quiet -o -H newc | gzip -1) >mi.gz
+rom=()
+if [[ -n "${QEMU_ROM:-}" ]]; then rom=(-L "$QEMU_ROM"); fi
+timeout 150 qemu-system-mipsel "${rom[@]}" -M malta -cpu 24Kf -m 128 -kernel "$M_KERNEL" \
+    -append 'console=ttyS0,115200 rdinit=/init panic=1 random.trust_cpu=on quiet' \
+    -initrd mi.gz -no-reboot -nodefaults -display none -serial stdio \
+    -netdev "user,id=n0,restrict=on,guestfwd=tcp:10.0.2.100:3128-cmd:$lab/forward.py" \
+    -device e1000,netdev=n0,romfile= | tee console
+grep -q '^PROBE_RC=0' console

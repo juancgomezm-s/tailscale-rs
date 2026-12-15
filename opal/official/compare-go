@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# Independent control. Do not enroll a real account or bring routes back to the host.
+set -euo pipefail
+lab=$(cd "$(dirname "$0")" && pwd)
+: "${X_KERNEL:?}" "${X_MODROOT:?}" "${HTTPS_PROXY:?}" "${CODEX_PROXY_CERT:?}"
+tarball=${1:?path to tailscale_1.106.6_amd64.tgz}
+echo "c5913f5e0ffe507759df6bdc318c6668b808dd798dd48ccdb085403c3b702eb7  $tarball" | sha256sum -c -
+work=$(mktemp -d "$PWD/compare.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+mkdir -p "$work"/guest/{bin,etc,dev,sys,proc,tmp,run,var/lib/tailscale,var/run}
+xzcat "$X_MODROOT"/lib/modules/6.12.117+deb13-amd64/kernel/drivers/net/ethernet/intel/e1000/e1000.ko.xz >"$work/guest/e1000.ko"
+cp "$(command -v busybox)" "$work/guest/bin/"
+tar -xzf "$tarball" -C "$work/guest/bin" --strip-components=1 tailscale_1.106.6_amd64/{tailscale,tailscaled}
+for app in sh mount insmod ip sleep grep poweroff; do ln -s busybox "$work/guest/bin/$app"; done
+cp "$CODEX_PROXY_CERT" "$work/guest/ca.pem"
+cd "$work"
+echo 'root:x:0:0:root:/:/bin/sh' >guest/etc/passwd
+echo 'root:x:0:' >guest/etc/group
+echo '127.0.0.1 localhost' >guest/etc/hosts
+cat >guest/init <<'INIT'
+#!/bin/sh
+[ "$$" = 1 ] || exit 1
+export PATH=/bin
+mount -t proc proc /proc
+mount -t sysfs sys /sys
+mount -t devtmpfs devtmpfs /dev
+trap 'poweroff -f' EXIT
+set -eu
+insmod /e1000.ko
+ip link set lo up
+ip link set eth0 up
+ip addr add 10.0.2.15/24 dev eth0
+ip route add default via 10.0.2.2
+export HTTPS_PROXY=http://10.0.2.100:3128 HTTP_PROXY=http://10.0.2.100:3128 SSL_CERT_FILE=/ca.pem HOME=/tmp
+sleep 2
+tailscaled --no-logs-no-support --state=mem: --statedir=/tmp --socket=/tmp/s --tun=userspace-networking >/tmp/daemon 2>&1 &
+pid=$!
+sleep 4
+tailscale --socket=/tmp/s up --hostname=opal-vm-ephemeral --timeout=42s --accept-dns=false --accept-routes=false --shields-up >/tmp/cli 2>&1 || :
+if grep -q 'https://login.tailscale.com/' /tmp/cli; then echo GO_AUTH_PENDING; fi
+if grep -q 'control server key from' /tmp/daemon; then echo GO_CONTROL_KEY_OK; fi
+if grep -q 'CONNECT response.*200 OK' /tmp/daemon; then echo GO_CONNECT_OK; fi
+if grep -q 'register request.*403 Forbidden' /tmp/daemon; then echo GO_REGISTRATION_HTTP_403; fi
+grep -E '^VmHWM|^VmSwap' /proc/$pid/status || :
+echo GO_DONE
+INIT
+chmod +x guest/init
+(cd guest; find . | cpio --quiet -o -H newc)>image
+rom=()
+if [[ -n "${QEMU_ROM:-}" ]]; then rom+=(-L "$QEMU_ROM"); fi
+if [[ -n "${X_BIOS:-}" ]]; then rom+=(-bios "$X_BIOS"); fi
+timeout 125 qemu-system-x86_64 -machine pc,accel=tcg -cpu max -m 512 -smp 2 -kernel "$X_KERNEL" \
+    -initrd image -append 'console=ttyS0 quiet panic=-1 random.trust_cpu=on' "${rom[@]}" \
+    -no-reboot -nodefaults -display none -serial stdio \
+    -netdev "user,id=n0,restrict=on,guestfwd=tcp:10.0.2.100:3128-cmd:$lab/forward.py" \
+    -device e1000,netdev=n0,romfile= | tee console
+grep -q '^GO_DONE' console
+grep -q '^GO_AUTH_PENDING' console

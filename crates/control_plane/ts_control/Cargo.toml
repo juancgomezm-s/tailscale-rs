@@ -44,6 +44,7 @@ url = { workspace = true, features = ["serde", "std"] }
 zerocopy.workspace = true
 
 [features]
+opal-dns = ["ts_http_util/opal-dns"]
 # Allow derp connections to be made without verifying TLS certs. Only for use in tests.
 insecure-derp = ["ts_derp/insecure-for-tests"]
 # Allow control keys to be fetched over plain HTTP1 without TLS. Only for use in tests.

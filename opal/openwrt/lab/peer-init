@@ -34,7 +34,10 @@ echo '127.0.0.1 localhost' >/etc/hosts
 cd /tmp/lab
 check tcp serve 0 &
 check udp serve 0 &
-/dns udp serve 0 &
+# Keep normal TCP workers. Debug mode can leave UDP waiting for a lost TCP close.
+dnsmasq -k --user=nobody --group=nogroup -C /dev/null --log-facility=- --log-queries --no-hosts --no-resolv \
+ --listen-address=198.18.0.10 --bind-interfaces --local=/opal.test/ \
+ --host-record=echo.opal.test,198.18.0.10 &
 export GOMAXPROCS=2
 ./headscale serve >hs 2>&1 &
 for i in $(seq 1 80); do [ -S headscale.sock ] && break; sleep .25; done
@@ -56,6 +59,10 @@ nft -f - <<'RULES'
 table inet observer {
  chain ingress {
   type filter hook input priority 0; policy accept;
+  iifname "external" udp dport 53 counter
+  iifname "external" tcp dport 53 counter
+  iifname "eth0" udp dport 53 counter
+  iifname "eth0" tcp dport 53 counter
   iifname "eth0" ip daddr 198.18.0.10 counter
  }
 }

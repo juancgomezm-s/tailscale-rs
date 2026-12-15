@@ -35,7 +35,17 @@ for ns in lan guest; do
  ip -n "$ns" addr add "192.168.$num.2/24" dev client
  ip -n "$ns" route add default via "192.168.$num.1"
 done
+echo 'nameserver 127.0.0.1' >/tmp/resolv.conf
+resolver(){
+ dnsmasq -C /dev/null --no-hosts --no-resolv --listen-address=127.0.0.1 --bind-interfaces \
+    --local=/tailscale.com/ "$@"
+}
+resolver --local=/opal.test/
 opkg install /prod.ipk
+if opalctl diagnose >/tmp/diag 2>&1; then exit 22; fi
+grep DNS_FAILED /tmp/diag
+[ ! -e /etc/opal-rs/keys.json ] && [ ! -e /sys/class/net/opal0 ] || exit 23
+echo DIAGNOSTIC_OK
 [ "$(opalctl status)" = DISABLED ]
 if opalctl check; then exit 10; fi
 uci set firewall.@defaults[0].flow_offloading=0
@@ -60,8 +70,24 @@ ip route show table 5214
 iptables -S OPAL_FWD
 ubus call service list '{"name":"opal-rs"}'
 run=/var/run/opal-rs
+for n in $(seq 1 15); do [ -f "$run/dns-wait" ] && break; sleep 1; done
+[ "$(opalctl status)" = DNS_WAIT ]
+sample(){
+ awk -v s="$1" '/^VmRSS:/{rss=$2}/^VmHWM:/{peak=$2}/^VmSwap:/{print "MEM",s,rss,peak,$2}' "/proc/$(cat "$run/pid")/status"
+}
+before=$(cat "$run/pid")
+sleep 3
+[ "$(opalctl status)" = DNS_WAIT ]
+sample wait
+echo DNS_WAIT
+kill "$(cat /var/run/dnsmasq.pid)"
+sleep 1
+resolver --host-record=control.opal.test,10.77.0.1
 for n in $(seq 1 65); do [ -s "$run/auth-url" ] && break; sleep 1; done
 [ "$(opalctl status)" = AUTH_REQUIRED ]
+[ "$(cat "$run/pid")" = "$before" ]
+echo DNS_RECOVERED
+sample auth
 echo AUTH_PENDING
 id=$(opalctl login)
 echo "${id##*/}" | nc 10.77.0.1 9191
@@ -97,9 +123,19 @@ echo idle >/phase
  done
 ) &
 sleep 4
-ip netns exec lan /dns udp 203.0.113.2 2
-echo DNS_OK
 echo load >/phase
+for ns in lan guest; do
+ num=8
+ [ "$ns" = lan ] || num=9
+ for dst in "192.168.$num.1" 192.0.2.53; do
+  for proto in udp tcp; do
+   for result in ok nx; do
+    ip netns exec "$ns" /dns "$proto" "$dst" "$result" || { echo "DNS_FAIL $ns $proto $dst $result $?"; exit 24; }
+   done
+  done
+ done
+done
+echo DNS_OK
 jobs=""
 for i in 1 2 3 4 5; do
  for ns in lan guest; do
@@ -117,6 +153,7 @@ fw3 -q reload
 iptables -S FORWARD | head -4
 iptables -C FORWARD -j OPAL_FWD
 ip netns exec guest /check tcp 203.0.113.2 1
+ip netns exec guest /dns tcp 192.168.9.1 ok
 echo RELOAD_OK
 kill -9 "$pid"
 sleep 1
@@ -129,15 +166,30 @@ for i in $(seq 1 20); do [ "$(cat "$run/pid")" != "$pid" ] && break; sleep 1; do
 ready
 warm
 ip netns exec guest /check udp 203.0.113.2 1
+for ns in lan guest; do
+ for proto in udp tcp; do
+  ip netns exec "$ns" /dns "$proto" 192.0.2.53 ok
+  echo "DNS_RESPAWN $ns $proto"
+ done
+done
+sample respawn
 echo RESPAWN_OK
 /etc/init.d/opal-rs stop
 sleep 2
 [ ! -e /sys/class/net/opal0 ]
 if ip netns exec lan ping -c1 -W1 198.18.0.10 >/dev/null 2>&1; then exit 14; fi
+for ns in lan guest; do
+ for proto in tcp udp; do
+  ip netns exec "$ns" /dns "$proto" 192.0.2.53 blocked
+  echo "DNS_BLOCKED $ns $proto"
+ done
+done
 /etc/rc.d/S18opal-rs boot
 ready
 warm
 ip netns exec lan /check tcp 203.0.113.2 1
+ip netns exec lan /dns udp 192.168.8.1 ok
+sample boot
 echo BOOT_OK
 echo end | nc 10.77.0.1 9193
 sleep 2

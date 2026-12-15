@@ -80,6 +80,9 @@ impl Debug for ControlTcpDialer<'_> {
 impl TcpDialer for ControlTcpDialer<'_> {
     async fn dial(self, host: &str, port: u16) -> tokio::io::Result<TcpStream> {
         match self {
+            #[cfg(feature = "opal-dns")]
+            ControlTcpDialer::UseDns => ts_http_util::opal_dns::connect(host, port).await,
+            #[cfg(not(feature = "opal-dns"))]
             ControlTcpDialer::UseDns => TcpStream::connect(format!("{host}:{port}")).await,
             ControlTcpDialer::Planned {
                 candidate,

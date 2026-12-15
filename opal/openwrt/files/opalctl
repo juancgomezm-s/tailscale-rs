@@ -17,6 +17,11 @@ lock_ctl() {
     flock -n 8 || die "operation in progress"
 }
 case "${1:-}" in
+    diagnose)
+        lock_ctl
+        [ ! -f "$state/active" ] && [ ! -f "$state/removing" ] || die "run before enabling"
+        exec /usr/libexec/opal-rs/gateway --diagnose
+        ;;
     check)
         "$policy" check
         ;;
@@ -58,7 +63,7 @@ case "${1:-}" in
         fi
         if [ -f "$state/active" ]; then mv "$state/active" "$state/removing"; fi
         "$policy" clear
-        rm -f "$state/removing" "$run/auth-url" "$run/address" "$run/error" "$run/pid"
+        rm -f "$run/dns-wait" "$state/removing" "$run/auth-url" "$run/address" "$run/error" "$run/pid"
         echo "Normal forwarding restored. Device identity retained."
         ;;
     status)
@@ -68,6 +73,8 @@ case "${1:-}" in
         elif [ -f "$run/address" ] && [ -e /sys/class/net/opal0 ] &&
              ip route show table 5214 | grep -q 'default dev opal0'; then
             echo "TUN $(cat "$run/address")"
+        elif [ -f "$run/dns-wait" ]; then
+            echo DNS_WAIT
         elif [ -s "$run/auth-url" ]; then
             echo "AUTH_REQUIRED"
         else
@@ -79,5 +86,5 @@ case "${1:-}" in
         cat "$run/auth-url"
         echo
         ;;
-    *) die "check | enable EXIT_IPV4 DNS_IPV4 | login | status | disable" ;;
+    *) die "diagnose | check | enable EXIT_IPV4 DNS_IPV4 | login | status | disable" ;;
 esac

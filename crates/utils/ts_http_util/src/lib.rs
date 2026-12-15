@@ -13,6 +13,8 @@ mod client;
 mod error;
 pub mod http1;
 pub mod http2;
+#[cfg(feature = "opal-dns")]
+pub mod opal_dns;
 
 pub use client::{Client, ClientExt};
 pub use error::Error;
@@ -123,14 +125,17 @@ pub fn host_header(u: &url::Url) -> Option<(HeaderName, HeaderValue)> {
 }
 
 async fn dial_tcp(url: &url::Url) -> Result<TcpStream, Error> {
-    let conn = TcpStream::connect((
+    let address = (
         url.host_str().ok_or(Error::InvalidInput)?,
         url.port_or_known_default()
             .ok_or(Error::InvalidInput)
             .inspect_err(|_err| tracing::error!("unknown url port"))?,
-    ))
-    .await
-    .map_err(|e| {
+    );
+    #[cfg(feature = "opal-dns")]
+    let pending = opal_dns::connect(address.0, address.1);
+    #[cfg(not(feature = "opal-dns"))]
+    let pending = TcpStream::connect(address);
+    let conn = pending.await.map_err(|e| {
         tracing::error!(error = %e, %url, "dialing tcp");
         Error::Io
     })?;

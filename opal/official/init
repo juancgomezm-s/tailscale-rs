@@ -1,0 +1,24 @@
+#!/bin/sh
+[ "$$" = 1 ] && [ -f /opal-lab-only ] || exit 1
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+mount -t proc proc /proc
+mount -t sysfs sys /sys
+mount -t devtmpfs devtmpfs /dev
+exec >/dev/console 2>&1
+trap 'echo PROBE_RC=$?; echo b >/proc/sysrq-trigger' EXIT
+set -eu
+mkdir -p /tmp/run /tmp/lock
+echo "GL $(cat /etc/glversion)"
+date -u
+grep -E '^MemAvailable:|^SwapTotal:' /proc/meminfo
+grep -q '^SwapTotal: *0 ' /proc/meminfo
+insmod /lib/modules/6.1.0-50-4kc-malta/e1000.ko
+ip link set lo up
+ip link set eth0 up
+ip addr add 10.0.2.15/24 dev eth0
+ip route add default via 10.0.2.2
+echo 'nameserver 127.0.0.1' >/tmp/resolv.conf
+dnsmasq -d --log-queries --log-facility=- -C /dev/null --no-hosts --no-resolv --listen-address=127.0.0.1 --bind-interfaces --host-record=proxy.opal.test,10.0.2.100 &
+sleep 2
+export OPAL_LAB_CA=/lab.pem OPAL_LAB_PROXY=proxy.opal.test:3128
+/probe
