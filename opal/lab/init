@@ -1,0 +1,46 @@
+#!/bin/sh
+# Only for the disposable initramfs created by the laboratory runner.
+[ "$$" -eq 1 ] || exit 1
+[ -f /opal-lab-only ] || exit 1
+export PATH=/bin
+mount -t proc proc /proc
+mount -t sysfs sys /sys
+mount -t devtmpfs devtmpfs /dev
+ip link set lo up
+echo '127.0.0.1 localhost' >/etc/hosts
+cd /tmp/lab
+export GOMAXPROCS=2
+./headscale serve >hs 2>&1 &
+for i in $(seq 1 40); do [ -S headscale.sock ] && break; sleep .25; done
+tail -3 hs
+./headscale users create opal
+mkdir -m700 /state
+export OPAL_STATE_DIR=/state
+sample(){
+ awk '/^[0-9a-f]+-[0-9a-f]+ /{inside=(length($1)==19 && substr($1,1,1)=="1"); file=($NF=="/probe")} /^Rss:/{total+=$2;if(inside){rss+=$2;if(file) code+=$2}} END {print rss+0,code+0,rss-code,total+0}' /proc/$pid/smaps >>mem$round
+}
+for round in 1 2; do
+qemu-mipsel -B 0x100000000 -cpu 24Kc /probe --connect 100.64.0.30:443 >out 2>&1 &
+pid=$!
+approved=0
+for i in $(seq 1 220); do
+ kill -0 $pid 2>/dev/null || break
+ sample
+ if grep -q 'authorize' out && [ "$approved" = 0 ]; then
+  echo "approval required round=$round"
+  id=$(sed -n 's|.*register/||p' out|head -1)
+  ./headscale auth register --auth-id "$id" --user opal
+  approved=1
+ fi
+ if grep -q 'Tailnet IPv4' out; then sleep 1; sample; break; fi
+ sleep .25
+done
+grep -v 'authorize' out |tail -6
+grep -E 'VmRSS|VmHWM' /proc/$pid/status
+awk '$1>peak{peak=$1;row=$0} END {print "samples", NR, "peak",row, "last",$0}' mem$round
+kill $pid 2>/dev/null
+wait $pid 2>/dev/null
+stat -c '%a' /state/keys.json
+grep -c "node connected machine" hs
+done
+poweroff -f

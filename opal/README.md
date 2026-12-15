@@ -4,7 +4,7 @@ Base oficial [850e4b73](https://github.com/tailscale/tailscale-rs/commit/850e4b7
 
 ## Compilación en Linux x86-64
 
-Se requiere Rust nightly con rust-src, Zig 0.13.0, Bash, binutils y qemu-user en PATH. Desde la raíz del repositorio:
+Se requiere Rust nightly con rust-src, Zig 0.13.0, Bash, binutils-mipsel-linux-gnu, binutils y qemu-user en PATH. Desde la raíz del repositorio se ejecuta lo siguiente.
 
 ```sh
 rustup toolchain install nightly-2026-12-15 --profile minimal --component rust-src
@@ -12,11 +12,13 @@ RUSTUP_TOOLCHAIN=nightly-2026-12-15 ./opal/build
 ./opal/test
 ```
 
-La fecha corresponde al manifiesto de distribución de Rust, rustc 995a63205. Se compila únicamente el ejecutable opal-probe y sus dependencias. La prueba en QEMU usa la CPU 24Kc, comprueba el ELF, inicia Tokio y comprueba cuatro rechazos locales. No reproduce el kernel, la RAM ni la radio del Opal.
+La fecha corresponde al manifiesto de distribución de Rust, rustc 995a63205. Se compila únicamente el ejecutable opal-probe y sus dependencias. La prueba en QEMU usa la CPU 24Kc, comprueba el ELF, inicia Tokio y comprueba cuatro destinos inválidos, directorios inseguros y archivos de identidad dañados. No reproduce el kernel, la RAM ni la radio del Opal.
 
 ## Prueba física posterior
 
 Primero verificar en el equipo la arquitectura y la memoria disponible con `cat /proc/cpuinfo`, `opkg print-architecture`, `df -k /overlay /tmp` y `grep MemAvailable /proc/meminfo`. Verificar la suma SHA-256 antes de ejecutar. No requiere USB ni swap. /tmp consume RAM en OpenWrt.
+
+El archivo final es `target/mipsel-unknown-linux-musl/opal/opal-probe.static`. Para las instrucciones siguientes se copia como `opal-probe`. La variable opcional OPAL_STATE_DIR admite una ruta absoluta a un directorio privado existente.
 
 El modo `--self-test` no inicia sesión. Para la prueba real, usar una terminal privada, con reloj y DNS funcionales, y un servicio TCP propio admitido por la política de la red. Sustituir la dirección y puerto del ejemplo. La carpeta de claves debe ser privada y residir en almacenamiento interno.
 
@@ -32,3 +34,17 @@ Abrir personalmente la URL de autorización si se muestra. No compartirla ni pub
 ## Lo que falta validar
 
 Medir RAM libre y VmRSS del proceso durante autenticación, tráfico y reconexión. Comprobar compatibilidad con el kernel del Opal, estabilidad por 24 horas y comportamiento tras cambiar de WiFi. Esta prueba aún no enruta clientes LAN ni implementa salida a Internet a través de casa. No es un firmware ni un paquete instalable.
+
+## Segunda fase
+
+[Resultados y límites de las pruebas](RESULTADOS.md). El perfil opal usa LTO completo, biblioteca estándar optimizada para tamaño, pánico con terminación y menos información de diagnóstico. Se conservan símbolos de ejecución necesarios y se eliminan las secciones .pdr y .comment del archivo entregable. Depurar fallos en este perfil ofrece menos detalles.
+
+### Laboratorio aislado
+
+El script `opal/lab/run` usa el commit HEAD en una carpeta provisional. Requiere Linux x86-64, cpio, QEMU system, SeaBIOS, BusyBox estático y qemu-mipsel estático. Proporcionar rutas absolutas en KERNEL (vmlinuz Debian amd64 con initramfs), HEADSCALE (ejecutable estático amd64 de Headscale v0.29.8) y EXAMPLE (config-example.yaml de esa versión). Usar el mismo RUSTUP_TOOLCHAIN que para la compilación normal. El script crea una VM sin tarjeta de red. El archivo init solo se ejecuta como PID 1 de esa máquina desechable.
+
+La variante temporal usa HTTP local para obtener la clave de control de Headscale, con la opción de pruebas de ts_control. Esa excepción solo es apta para el laboratorio aislado. El artefacto normal usa el servidor oficial y exige HTTPS para obtener su clave. Las claves de prueba se generan dentro de la VM y se descartan al apagarla.
+
+### Comparación de lenguajes
+
+Tras compilar, ejecutar `opal/bench/compare` con el mismo Rust nightly. Para invertir el orden usar `ORDER="cpp rust" opal/bench/compare`. El binario de viaje sigue en Rust. El código de ensayo se enlaza con un controlador C común exclusivamente para esta comparación.

@@ -3,7 +3,7 @@ set -eu
 args=()
 for arg in "$@"; do
     case "$arg" in
-        --target=mipsel-unknown-linux-musl) continue ;;
+        --target=mipsel-unknown-linux-musl|-Wl,--eh-frame-hdr) continue ;;
         # Zig supplies compiler-rt and musl instead of the host GCC runtime.
         -lgcc_s|-Wl,-Bdynamic|-nodefaultlibs|-pie) continue ;;
         -lc) args+=(-static -lc -lunwind) ;;

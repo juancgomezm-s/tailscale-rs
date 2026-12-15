@@ -4,4 +4,7 @@ cd "$(dirname "$0")/.."
 export CC_mipsel_unknown_linux_musl="$PWD/opal/cc"
 export CARGO_TARGET_MIPSEL_UNKNOWN_LINUX_MUSL_LINKER="$PWD/opal/cc"
 export AR_mipsel_unknown_linux_musl="$PWD/opal/ar"
-exec cargo build --locked -p tailscale --profile opal --features opal --bin opal-probe --target mipsel-unknown-linux-musl -Zbuild-std=std,panic_abort
+export CARGO_TARGET_MIPSEL_UNKNOWN_LINUX_MUSL_RUSTFLAGS="-Cforce-unwind-tables=no -Zlocation-detail=none"
+cargo build --locked -p tailscale --profile opal --features opal --bin opal-probe --target mipsel-unknown-linux-musl -Zbuild-std=std,panic_abort -Zbuild-std-features=optimize_for_size
+bin=target/mipsel-unknown-linux-musl/opal/opal-probe
+mipsel-linux-gnu-objcopy -R .pdr -R .comment "$bin" "$bin.static"

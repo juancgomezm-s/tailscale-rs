@@ -1,0 +1,19 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+core=$(ls -t ../../target/mipsel-unknown-linux-musl/opal/build/core/*/out/libcore-*.rmeta | head -1)
+builtins=$(ls -t ../../target/mipsel-unknown-linux-musl/opal/build/compiler_builtins/*/out/libcompiler_builtins-*.rmeta | head -1)
+rustc --edition 2024 --crate-type=lib --target mipsel-unknown-linux-musl --emit=obj -Copt-level=z -Cpanic=abort --extern core="$core" --extern compiler_builtins="$builtins" check.rs -o "$tmp/rust.o"
+../cc -Oz -fno-exceptions -fno-rtti -ffunction-sections -c check.cpp -o "$tmp/cpp.o"
+for lang in ${ORDER:-rust cpp}; do
+    mipsel-linux-gnu-objdump -d "$tmp/$lang.o"
+    mipsel-linux-gnu-size -A "$tmp/$lang.o" |grep "^.text.read_mtu"
+    mipsel-linux-gnu-objcopy -O binary -j .text.accept_peer "$tmp/$lang.o" "$tmp/$lang.bin"
+    test -s "$tmp/$lang.bin"
+    wc -c "$tmp/$lang.bin"
+    ../cc -Oz -static vectors.c "$tmp/$lang.o" -o "$tmp/$lang"
+    qemu-mipsel -cpu 24Kc "$tmp/$lang"
+done
+if cmp -s "$tmp/rust.bin" "$tmp/cpp.bin"; then echo identical; else echo different; fi

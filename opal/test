@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
-bin=target/mipsel-unknown-linux-musl/opal/opal-probe
+bin=target/mipsel-unknown-linux-musl/opal/opal-probe.static
 readelf -h "$bin" | grep -q 'little endian'
 readelf -h "$bin" | grep -q 'mips32r2'
 readelf -A "$bin" | grep -q 'FP ABI: Soft float'
@@ -15,3 +15,18 @@ for addr in 100.63.255.255:443 100.128.0.0:443 100.64.0.1:0 192.168.1.1:80; do
     echo "$msg" | grep -q 'expected a tailnet address'
 done
 echo "OK: 4 invalid destinations rejected"
+test "$(wc -c < "$bin")" -lt 8000000
+if grep -aq '127.0.0.1:18080' "$bin"; then exit 1; fi
+state=$(mktemp -d)
+trap 'rm -rf "$state"' EXIT
+export OPAL_STATE_DIR="$state"
+chmod 755 "$state"
+if msg=$(qemu-mipsel -cpu 24Kc "$bin" --connect 100.64.0.1:443 2>&1); then exit 1; fi
+echo "$msg" | grep -q 'private state directory'
+chmod 700 "$state"
+printf 'corrupt' >"$state/keys.json"
+chmod 600 "$state/keys.json"
+if msg=$(qemu-mipsel -cpu 24Kc "$bin" --connect 100.127.255.255:65535 2>&1); then exit 1; fi
+echo "$msg" | grep -q 'KeyFileRead'
+test "$(cat "$state/keys.json")" = corrupt
+echo "OK: unsafe directory refused, corrupted identity preserved"
