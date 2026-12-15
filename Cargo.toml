@@ -254,6 +254,7 @@ workspace = true
 
 [features]
 opal = ["tokio/time", "ts_runtime/small-tcp-buffers"]
+opal-gateway = ["opal", "ts_runtime/opal-tun"]
 opal-load = ["tokio/time", "tokio/io-util", "tokio/sync"]
 # Enable the `axum` module, which enables you to run an `axum` HTTP server on top of a tailscale TCP
 # listener.
@@ -290,3 +291,8 @@ required-features = ["opal"]
 name = "opal-load"
 path = "opal/load/traffic.rs"
 required-features = ["opal-load"]
+
+[[bin]]
+name = "opal-gateway"
+path = "opal/gateway/main.rs"
+required-features = ["opal-gateway"]

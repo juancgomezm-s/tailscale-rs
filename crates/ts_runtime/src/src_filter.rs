@@ -42,6 +42,10 @@ impl Message<Arc<PeerState>> for SourceFilterUpdater {
 
         self.env.kv_store().Peers.for_each(KV_OWNER, |id, node| {
             for route in node.accepted_routes.iter() {
+                #[cfg(all(feature = "opal-tun", target_os = "linux"))]
+                if !crate::gateway::allow(node.tailnet_address.ipv4.addr(), *route) {
+                    continue;
+                }
                 src_filter.insert(route.to_owned(), *id);
             }
         });

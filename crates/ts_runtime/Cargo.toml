@@ -59,6 +59,7 @@ itertools.workspace = true
 tokio-test = "0.4"
 
 [features]
+opal-tun = ["tokio/net", "ts_dataplane/bounded-overlay"]
 # Keep the memory choice explicit for embedded clients.
 small-tcp-buffers = []
 console = ["kameo/console"]

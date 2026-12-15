@@ -1,0 +1,187 @@
+#!/bin/sh
+[ "$$" = 1 ] && [ -f /opal-lab-only ] || exit 1
+export PATH=/bin
+mount -t proc proc /proc
+mount -t sysfs sys /sys
+mount -t devtmpfs devtmpfs /dev
+trap 'cat /tmp/lab/*log 2>/dev/null || true; poweroff -f' EXIT
+set -eu
+. /modules
+/bin/ip link set lo up
+echo '127.0.0.1 localhost' >/etc/hosts
+grep SwapTotal /proc/meminfo
+grep -q '^SwapTotal: *0 ' /proc/meminfo
+for ns in lan wifi exit wan; do
+ /bin/ip netns add "$ns"
+ /bin/ip -n "$ns" link set lo up
+done
+pair(){
+ /bin/ip link add "$1" type veth peer name "$2"
+ /bin/ip link set "$2" netns "$3"
+ /bin/ip addr add "$4.1/24" dev "$1"
+ /bin/ip link set "$1" up
+ /bin/ip -n "$3" addr add "$4.2/24" dev "$2"
+ /bin/ip -n "$3" link set "$2" up
+}
+pair lan0 eth0 lan 192.168.8
+pair wifi0 eth0 wifi 192.168.9
+pair wan0 direct wan 192.0.2
+pair link0 eth0 exit 10.77.0
+pair external out0 exit 203.0.113
+/bin/ip link set external netns wan
+/bin/ip -n wan addr replace 203.0.113.1/24 dev external
+/bin/ip -n wan link set external up
+/bin/ip -n wan addr add 198.18.0.10/32 dev lo
+/bin/ip -n lan route add default via 192.168.8.1
+/bin/ip -n wifi route add default via 192.168.9.1
+/bin/ip -n exit route add default via 203.0.113.1
+/bin/ip route add default via 192.0.2.2
+/bin/ip -n wan route add 192.168.0.0/16 via 192.0.2.1
+ex(){ /bin/ip netns exec exit "$@"; }
+nft -f /router.nft
+ex nft -f /exit.nft
+/bin/ip rule add pref 104 iif lan0 table 104
+/bin/ip rule add pref 105 iif wifi0 table 104
+echo 1 >/proc/sys/net/ipv4/ip_forward
+ex sh -c 'echo 1 >/proc/sys/net/ipv4/ip_forward'
+ping -c1 -W2 198.18.0.10
+echo 1 >/proc/sys/net/ipv6/conf/all/forwarding
+/bin/ip -6 addr add fd00:3::1/64 dev wan0 nodad
+/bin/ip -n wan -6 addr add fd00:3::2/64 dev direct nodad
+/bin/ip netns exec wan nft -f - <<'RULES'
+table inet observer {
+ chain ingress {
+  type filter hook input priority 0; policy accept;
+  iifname "direct" ip saddr 192.168.0.0/16 counter
+  iifname "direct" ip6 saddr { fd00:8::/64, fd00:9::/64 } counter
+ }
+}
+RULES
+for n in 8 9; do
+ ns=lan
+ if [ "$n" = 9 ]; then ns=wifi; fi
+ /bin/ip -6 addr add "fd00:$n::1/64" dev "${ns}0" nodad
+ /bin/ip -n "$ns" -6 addr add "fd00:$n::2/64" dev eth0 nodad
+ /bin/ip -n "$ns" -6 route add default via "fd00:$n::1"
+ /bin/ip netns exec "$ns" leak fd00:3::2
+ /bin/ip netns exec "$ns" leak "192.168.$n.1"
+done
+cd /tmp/lab
+export GOMAXPROCS=2
+./headscale serve >hs 2>&1 &
+for i in $(seq 1 60); do [ -S headscale.sock ] && break; sleep .25; done
+./headscale users create opal
+mkdir -m700 /peer-state /client-state
+register(){
+ for i in $(seq 1 240); do
+  if [ -s /$1-state/auth ]; then
+   ./headscale auth register --auth-id "$(cat /$1-state/auth)" --user opal
+   rm /$1-state/auth
+   return
+  fi
+  kill -0 "$2" || return 1
+  sleep .25
+ done
+ return 1
+}
+export OPAL_STATE_DIR=/peer-state
+ex tun /peer --exit >peer.log 2>&1 &
+server=$!
+register peer "$server"
+sleep 4
+ex /up 100.64.0.1 exit
+./headscale nodes list-routes
+./headscale nodes approve-routes --identifier 1 --routes '0.0.0.0/0,::/0'
+./headscale nodes list-routes
+export OPAL_STATE_DIR=/client-state
+start(){
+ tun /bin/qemu-mipsel -B 0x100000000 -cpu 24Kc /probe --via 100.64.0.1 >client.log 2>&1 &
+ pid=$!
+}
+start
+echo startup >/phase
+(
+ while [ -r /proc/$pid/smaps ]; do
+  read -r phase </phase || continue
+  read -r stamp ignored </proc/uptime
+  awk -v stage="$phase" -v stamp="$stamp" '
+   /^[0-9a-f]+-[0-9a-f]+ / {guest=(length($1)==19 && substr($1,1,1)=="1");image=($NF=="/probe")}
+   /^Rss:/ {total+=$2;if(guest){rss+=$2;if(image)code+=$2}}
+   END {if(rss)print "MEM",stage,stamp,rss,code+0,rss-code,total}
+  ' /proc/$pid/smaps || break
+  sleep .25
+ done
+) &
+register client "$pid"
+ready(){
+ for i in $(seq 1 240); do
+  if grep -q '^ONLINE 100.64.0.2$' client.log; then
+   /up 100.64.0.2 router
+   return
+  fi
+  kill -0 "$pid"
+  sleep .25
+ done
+ return 1
+}
+ready
+echo idle >/phase
+sleep 5
+for proto in tcp udp; do
+ /bin/ip netns exec wan check "$proto" serve 0 &
+done
+sleep 1
+check tcp 192.0.2.1 1
+check udp 192.0.2.1 1
+warm(){
+ for i in $(seq 1 50); do
+  if /bin/ip netns exec lan ping -c1 -W1 198.18.0.10; then return; fi
+ done
+ return 1
+}
+echo warm >/phase
+warm
+echo load >/phase
+jobs=""
+for i in $(seq 1 5); do
+ for ns in lan wifi; do
+  for proto in tcp udp; do
+   /bin/ip netns exec "$ns" check "$proto" 203.0.113.2 32 &
+   jobs="$jobs $!"
+  done
+ done
+done
+for job in $jobs; do wait "$job"; done
+echo rest >/phase
+sleep 3
+/bin/ip -s link show opal0
+ex /bin/ip -s link show opal0
+nft list ruleset
+ex nft list ruleset
+# Simulate loss of the exit's uplink while opal0 and both daemons are alive.
+/bin/ip -n exit link set out0 down
+for ns in lan wifi; do
+ if /bin/ip netns exec "$ns" ping -c 2 -W 1 198.18.0.10; then exit 1; fi
+ echo "EXIT_DOWN $ns"
+done
+check udp 192.0.2.1 1
+/bin/ip -n exit link set out0 up
+/bin/ip -n exit route replace default via 203.0.113.1
+warm
+kill -9 "$pid"
+wait "$pid" || true
+sleep 1
+if /bin/ip link show opal0; then exit 1; fi
+check tcp 192.0.2.1 1
+for ns in lan wifi; do
+ if /bin/ip netns exec "$ns" ping -c 2 -W 1 198.18.0.10; then exit 1; fi
+ /bin/ip netns exec "$ns" leak 198.18.0.10
+ echo "BLOCKED $ns"
+done
+nft list chain inet opal forward
+start
+ready
+warm
+/bin/ip netns exec wifi check udp 203.0.113.2 1
+/bin/ip netns exec wan nft list table inet observer
+echo SUCCESS

@@ -9,7 +9,8 @@ use kameo::{
     message::{Context, Message, StreamMessage},
 };
 use ts_dataplane::async_tokio::{
-    ActivePeers, DiscoBatch, FromOverlay, FromUnderlay, Rx, StunBatch, ToOverlay, ToUnderlay, Tx,
+    ActivePeers, DiscoBatch, FromOverlay, FromUnderlay, OverlayRx, OverlayTx, Rx, StunBatch,
+    ToOverlay, ToUnderlay, Tx,
 };
 use ts_disco_protocol::{Packet, Plaintext};
 use ts_packet::PacketMut;
@@ -37,7 +38,11 @@ impl DataplaneActor {
     #[message]
     pub async fn new_overlay_transport(
         &self,
-    ) -> (OverlayTransportId, Tx<FromOverlay>, Rx<ToOverlay>) {
+    ) -> (
+        OverlayTransportId,
+        OverlayTx<FromOverlay>,
+        OverlayRx<ToOverlay>,
+    ) {
         self.dataplane.new_overlay_transport().await
     }
 

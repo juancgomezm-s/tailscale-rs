@@ -48,6 +48,43 @@ pub type Tx<T> = mpsc::UnboundedSender<T>;
 /// Shorthand for a receiver channel.
 pub type Rx<T> = mpsc::UnboundedReceiver<T>;
 
+/// Overlay sender. Embedded builds apply backpressure at the TUN reader.
+#[cfg(feature = "bounded-overlay")]
+pub type OverlayTx<T> = mpsc::Sender<T>;
+#[cfg(not(feature = "bounded-overlay"))]
+pub use Tx as OverlayTx;
+/// Overlay receiver.
+#[cfg(feature = "bounded-overlay")]
+pub type OverlayRx<T> = mpsc::Receiver<T>;
+#[cfg(not(feature = "bounded-overlay"))]
+pub use Rx as OverlayRx;
+
+fn overlay_channel<T>() -> (OverlayTx<T>, OverlayRx<T>) {
+    #[cfg(feature = "bounded-overlay")]
+    {
+        mpsc::channel(32)
+    }
+    #[cfg(not(feature = "bounded-overlay"))]
+    {
+        mpsc::unbounded_channel()
+    }
+}
+
+/// Queue a packet batch without blocking the runtime thread.
+pub async fn enqueue_overlay(
+    tx: &OverlayTx<FromOverlay>,
+    batch: FromOverlay,
+) -> Result<(), mpsc::error::SendError<FromOverlay>> {
+    #[cfg(feature = "bounded-overlay")]
+    {
+        tx.send(batch).await
+    }
+    #[cfg(not(feature = "bounded-overlay"))]
+    {
+        tx.send(batch)
+    }
+}
+
 /// Transforms packets to make tailscale happen.
 pub struct DataPlane {
     core_state: Mutex<CoreState>,
@@ -58,7 +95,7 @@ pub struct DataPlane {
     // These are the senders handed out in new_*_transport, just held here so we can clone them, we
     // never send to them.
     underlay_down: Tx<FromUnderlay>,
-    overlay_up: Tx<FromOverlay>,
+    overlay_up: OverlayTx<FromOverlay>,
 
     next_underlay_transport: AtomicU32,
     next_overlay_transport: AtomicU32,
@@ -69,7 +106,7 @@ struct CoreState {
     sync: crate::DataPlane,
 
     /// Queues to write packets to overlay transports.
-    overlay_transports: HashMap<OverlayTransportId, Tx<ToOverlay>>,
+    overlay_transports: HashMap<OverlayTransportId, OverlayTx<ToOverlay>>,
     /// Queues to write packets to underlay transports.
     underlay_transports: HashMap<UnderlayTransportId, Tx<ToUnderlay>>,
 
@@ -85,7 +122,7 @@ struct CoreState {
 /// State that must be held during async polling.
 struct PollState {
     /// Queue for packets entering the data plane ("coming down") from overlay transports.
-    from_overlay: Rx<FromOverlay>,
+    from_overlay: OverlayRx<FromOverlay>,
     /// Queue for packets entering the data plane ("coming up") from underlay transports.
     from_underlay: Rx<FromUnderlay>,
 }
@@ -107,7 +144,7 @@ impl DataPlane {
         Rx<StunBatch>,
         watch::Receiver<ActivePeers>,
     ) {
-        let (overlay_up, overlay_down) = mpsc::unbounded_channel();
+        let (overlay_up, overlay_down) = overlay_channel();
         let (underlay_down, underlay_up) = mpsc::unbounded_channel();
 
         let (disco_tx, disco_rx) = mpsc::unbounded_channel();
@@ -173,13 +210,17 @@ impl DataPlane {
     /// (`FromOverlay`) and receive messages from the dataplane (`ToOverlay`).
     pub async fn new_overlay_transport(
         &self,
-    ) -> (OverlayTransportId, Tx<FromOverlay>, Rx<ToOverlay>) {
+    ) -> (
+        OverlayTransportId,
+        OverlayTx<FromOverlay>,
+        OverlayRx<ToOverlay>,
+    ) {
         let id = self
             .next_overlay_transport
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
             .into();
 
-        let (tx, rx) = mpsc::unbounded_channel();
+        let (tx, rx) = overlay_channel();
 
         {
             let mut rest = self.core_state.lock().await;
@@ -374,6 +415,10 @@ async fn write_to_overlay(slf: &CoreState, packets: HashMap<OverlayTransportId, 
     for (id, packets) in packets {
         if let Some(queue) = slf.overlay_transports.get(&id) {
             tracing::trace!(overlay_id = ?id, n_packets = packets.len(), "overlay packets");
+            // Never wait while holding the dataplane lock. Drop on congestion.
+            #[cfg(feature = "bounded-overlay")]
+            drop(queue.try_send(packets));
+            #[cfg(not(feature = "bounded-overlay"))]
             queue.send(packets).unwrap();
         }
     }

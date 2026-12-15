@@ -1,0 +1,14 @@
+#!/bin/sh
+set -eu
+/bin/ip addr add "$1/32" dev opal0
+/bin/ip link set opal0 mtu 1280 txqueuelen 128 up
+echo 0 >/proc/sys/net/ipv4/conf/opal0/rp_filter
+case "$2" in
+ router)
+    /bin/ip route replace default dev opal0 table 104
+    ;;
+ exit)
+    /bin/ip route replace 100.64.0.2/32 dev opal0
+    ;;
+ *) exit 2 ;;
+esac

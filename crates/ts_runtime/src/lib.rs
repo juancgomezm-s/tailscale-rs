@@ -20,6 +20,8 @@ mod direct;
 mod disco;
 mod env;
 mod error;
+#[cfg(all(feature = "opal-tun", target_os = "linux"))]
+pub mod gateway;
 mod kv;
 mod multiderp;
 mod netmon;

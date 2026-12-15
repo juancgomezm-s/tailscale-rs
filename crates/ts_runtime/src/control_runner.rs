@@ -327,6 +327,11 @@ impl ControlRunner {
         let mut request = mrb.build();
         let host_info = request.host_info.get_or_insert_default();
         host_info.app = &client_name;
+        #[cfg(all(feature = "opal-tun", target_os = "linux"))]
+        if crate::gateway::MODE.get() == Some(&crate::gateway::Mode::Exit) {
+            host_info.routable_ips =
+                Some(vec!["0.0.0.0/0".parse().unwrap(), "::/0".parse().unwrap()]);
+        }
         host_info.ipn_version = ts_control::PKG_VERSION;
 
         f(request).await

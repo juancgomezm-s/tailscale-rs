@@ -1,0 +1,32 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/../.."
+out=target/mipsel-unknown-linux-musl/opal
+bin=$out/opal-gateway.static
+for f in "$bin" "$out/opal-tun"; do
+    readelf -h "$f" | grep -q 'little endian'
+    readelf -h "$f" | grep -q 'mips32r2'
+    readelf -A "$f" | grep -q 'FP ABI: Soft float'
+    if readelf -l "$f" | grep -q INTERP || readelf -d "$f" | grep -q NEEDED; then exit 1; fi
+    wc -c "$f"
+done
+if grep -aq '10.77.0.1:18080' "$bin"; then exit 1; fi
+test "$(wc -c < "$bin")" -lt 8000000
+state=$(mktemp -d)
+trap 'rm -rf "$state"' EXIT
+export OPAL_STATE_DIR="$state"
+reject(){
+    expected=$1
+    shift
+    if msg=$(qemu-mipsel -cpu 24Kc "$bin" "$@" 2>&1); then exit 1; fi
+    echo "$msg" | grep -q "$expected"
+}
+for ip in 100.63.255.255 100.128.0.0 192.168.8.1; do reject 'invalid exit IP' --via "$ip"; done
+reject 'use --via' --exit --via 100.64.0.1
+chmod 755 "$state"
+reject 'private state directory' --via 100.64.0.1
+chmod 700 "$state"
+printf 'corrupt' >"$state/keys.json"
+chmod 600 "$state/keys.json"
+reject 'KeyFileRead' --exit
+echo "PASS production ELF and 6 negative cases"

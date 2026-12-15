@@ -1,0 +1,23 @@
+# Dedicated IPv4 gateway. Load before enabling forwarding or connecting clients.
+table inet opal {
+ chain input {
+  type filter hook input priority -50; policy accept;
+  iifname { "lan0", "wifi0" } meta l4proto { tcp, udp } th dport 53 counter drop
+  iifname "opal0" ct state != { established, related } counter drop
+ }
+ chain forward {
+  type filter hook forward priority -50; policy drop;
+  iifname { "lan0", "wifi0" } meta nfproto ipv6 counter drop
+  iifname { "lan0", "wifi0" } oifname != "opal0" counter drop
+  iifname { "lan0", "wifi0" } ip daddr 100.64.0.0/10 counter drop
+  oifname "opal0" tcp flags syn tcp option maxseg size > 1240 tcp option maxseg size set 1240
+  iifname "opal0" tcp flags syn tcp option maxseg size > 1240 tcp option maxseg size set 1240
+  iifname "lan0" ip saddr 192.168.8.0/24 oifname "opal0" counter accept
+  iifname "wifi0" ip saddr 192.168.9.0/24 oifname "opal0" counter accept
+  iifname "opal0" oifname { "lan0", "wifi0" } ct state established,related counter accept
+ }
+ chain post {
+  type nat hook postrouting priority srcnat; policy accept;
+  oifname "opal0" ip saddr { 192.168.8.0/24, 192.168.9.0/24 } counter masquerade
+ }
+}

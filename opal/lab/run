@@ -6,8 +6,8 @@ cd "$(dirname "$0")/../.."
 mode=${1:-auth}
 case "$mode" in
     auth) limit=180 ;;
-    load|load-base) limit=900 ;;
-    *) echo "Usage: $0 [auth|load|load-base]" >&2; exit 2 ;;
+    load|load-base|gateway) limit=900 ;;
+    *) echo "Usage: $0 [auth|load|load-base|gateway]" >&2; exit 2 ;;
 esac
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -16,6 +16,7 @@ git archive HEAD | tar -x -C "$tmp/src"
 (
     cd "$tmp/src"
     unset CARGO_TARGET_DIR
+    if [[ "$mode" == gateway ]]; then exec ./opal/gateway/prepare "$tmp/root"; fi
     if [[ "$mode" != auth ]]; then
         exec ./opal/load/prepare "$tmp/root" "$mode"
     fi
@@ -30,15 +31,18 @@ chmod +x "$tmp/root/init"
 touch "$tmp/root/opal-lab-only"
 cp "$(command -v busybox)" "$(command -v qemu-mipsel)" "$tmp/root/bin/"
 for app in sh mount ip seq sleep tail head mkdir grep sed cat poweroff awk stat cut insmod rm; do
+    if [[ "$mode" == gateway && "$app" == ip ]]; then continue; fi
     ln -s busybox "$tmp/root/bin/$app"
 done
 cp "$HEADSCALE" "$tmp/root/tmp/lab/headscale"
 cp opal/lab/derp.yaml "$tmp/root/tmp/lab/"
 sed -e 's@/var/lib/headscale@/tmp/lab@g;s@/var/run/headscale@/tmp/lab@g;s/127.0.0.1:8080/127.0.0.1:18080/g;s/disable_check_updates: false/disable_check_updates: true/;s/auto_update_enabled: true/auto_update_enabled: false/;s/^  urls:$/  urls: []/;/^    - https:.*derpmap/d;s/^  paths: \[\]/  paths: [derp.yaml]/' "$EXAMPLE" >"$tmp/root/tmp/lab/config.yaml"
+if [[ "$mode" == gateway ]]; then sed -i "s/127.0.0.1:18080/10.77.0.1:18080/g" "$tmp/root/tmp/lab/config.yaml"; fi
 (cd "$tmp/root"; find . | cpio --quiet -o -H newc) >"$tmp/ram"
 timeout "$limit" qemu-system-x86_64 -machine pc,accel=tcg -cpu max -m 768 -smp 2 \
     -kernel "$KERNEL" -initrd "$tmp/ram" -append 'console=ttyS0 quiet panic=-1 random.trust_cpu=on' \
     -no-reboot -nodefaults -display none -serial stdio -nic none | tee "$tmp/result"
+if [[ "$mode" == gateway ]]; then exec python3 "$tmp/src/opal/gateway/check.py" "$tmp/result"; fi
 if [[ "$mode" != auth ]]; then
     python3 "$tmp/src/opal/load/check.py" "$tmp/result"
     exit 0

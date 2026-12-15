@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/../.."
+export CC_mipsel_unknown_linux_musl="$PWD/opal/cc"
+export CARGO_TARGET_MIPSEL_UNKNOWN_LINUX_MUSL_LINKER="$PWD/opal/cc"
+export AR_mipsel_unknown_linux_musl="$PWD/opal/ar"
+export CARGO_TARGET_MIPSEL_UNKNOWN_LINUX_MUSL_RUSTFLAGS="-Cforce-unwind-tables=no -Zlocation-detail=none"
+cargo build --locked -p tailscale --profile opal --features opal-gateway --bin opal-gateway \
+    --target mipsel-unknown-linux-musl -Zbuild-std=std,panic_abort -Zbuild-std-features=optimize_for_size
+out=target/mipsel-unknown-linux-musl/opal
+mipsel-linux-gnu-objcopy -R .pdr -R .comment "$out/opal-gateway" "$out/opal-gateway.static"
+opal/cc -Os -static -s opal/gateway/tun.c -o "$out/opal-tun"

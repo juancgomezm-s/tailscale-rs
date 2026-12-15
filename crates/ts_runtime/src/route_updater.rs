@@ -55,6 +55,10 @@ impl RouteUpdater {
             // path discovery. Keep the WireGuard route even when there is no
             // DERP fallback yet. No plaintext underlay route is introduced.
             for route in &peer.accepted_routes {
+                #[cfg(all(feature = "opal-tun", target_os = "linux"))]
+                if !crate::gateway::allow(peer.tailnet_address.ipv4.addr(), *route) {
+                    continue;
+                }
                 routes
                     .overlay_out_routes
                     .insert(*route, OutboundRouteAction::Wireguard(*id));

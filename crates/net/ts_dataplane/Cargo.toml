@@ -11,6 +11,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [features]
+bounded-overlay = []
 default = ["async_tokio"]
 async_tokio = ["dep:tokio"]
 

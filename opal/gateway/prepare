@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Invoked by opal/lab/run in a git archive. Never ship either VM executable.
+set -euo pipefail
+root=$1
+: "${KVER:?kernel release matching the VM}"
+mkdir -p "$root"/{var/run,run/netns,etc/netns,lib/x86_64-linux-gnu}
+for m in tun veth nf_tables nft_ct nft_chain_nat nft_masq nft_nat; do
+    modprobe -d "${MODROOT:-/}" -S "$KVER" --show-depends "$m"
+done | awk '$1=="insmod" && !seen[$2]++ {print $2}' |
+while read -r path; do
+    name=$(basename "$path" .xz)
+    case "$path" in
+      *.xz) xzcat "$path" >"$root/$name" ;;
+      *.ko) cp "$path" "$root/$name" ;;
+      *) echo "Need .ko or .ko.xz modules" >&2; exit 1 ;;
+    esac
+    echo "insmod /$name"
+done >"$root/modules"
+cp opal/gateway/{init,up,*.nft} "$root/"
+for app in ip nft; do cp "$(command -v "$app")" "$root/bin/"; done
+ln -s busybox "$root/bin/ping"
+gcc -Os -static -s opal/gateway/tun.c -o "$root/bin/tun"
+gcc -Os -static -s opal/gateway/check.c -o "$root/bin/check"
+gcc -Os -static -s opal/gateway/probe.c -o "$root/bin/leak"
+sed -i '/cfg.requested_hostname/i\    cfg.control_server_url = "http://10.77.0.1:18080".parse()?;' opal/gateway/main.rs
+sed -i 's@eprintln!("Authorize privately {url}");@std::fs::write(dir.join("auth"), url.path().rsplit(\x27/\x27).next().unwrap())?;@' opal/gateway/main.rs
+features=opal-gateway,ts_control/insecure-keyfetch
+CARGO_PROFILE_DEV_DEBUG=0 cargo build --locked -p tailscale --features "$features" --bin opal-gateway
+cp target/debug/opal-gateway "$root/peer"
+for file in "$root"/{bin/ip,bin/nft,peer}; do
+    ldd "$file" | awk '$2=="=>" && $3~/^\//{print $3} $1~/^\//{print $1}' |
+    while read -r lib; do
+        if [[ "$lib" == */ld-linux* ]]; then
+            mkdir -p "$root$(dirname "$lib")"
+            cp -L "$lib" "$root$lib"
+        else
+            cp -L "$lib" "$root/lib/x86_64-linux-gnu/"
+        fi
+    done
+done
+sed -i "s@--features opal-gateway @--features $features @" opal/gateway/build
+opal/gateway/build
+cp target/mipsel-unknown-linux-musl/opal/opal-gateway.static "$root/probe"

@@ -9,7 +9,7 @@ use netstack::{
     netcore::{Channel, NetstackControl},
 };
 use tokio::sync::Mutex;
-use ts_dataplane::async_tokio::{FromOverlay, Rx, ToOverlay, Tx};
+use ts_dataplane::async_tokio::{FromOverlay, OverlayRx, OverlayTx, ToOverlay, enqueue_overlay};
 use ts_packet::PacketMut;
 use ts_transport::OverlayTransportId;
 
@@ -24,8 +24,8 @@ impl kameo::Actor for NetstackActor {
         Env,
         netstack::netcore::Config,
         OverlayTransportId,
-        Tx<FromOverlay>,
-        Arc<Mutex<Rx<ToOverlay>>>,
+        OverlayTx<FromOverlay>,
+        Arc<Mutex<OverlayRx<ToOverlay>>>,
     );
     type Error = Error;
 
@@ -43,6 +43,65 @@ impl kameo::Actor for NetstackActor {
             },
         ) = netstack::piped(config);
         let channel = netstack.command_channel();
+        #[cfg(all(feature = "opal-tun", target_os = "linux"))]
+        if crate::gateway::MODE.get().is_some() {
+            use std::{
+                io::{Read, Write},
+                os::fd::AsFd,
+            };
+
+            use tokio::io::{Interest, unix::AsyncFd};
+            let fd = std::io::stdin()
+                .as_fd()
+                .try_clone_to_owned()
+                .expect("TUN descriptor");
+            // SAFETY: the owned File stays registered until AsyncFd drops. It is only borrowed for I/O.
+            let tun = Arc::new(
+                unsafe { AsyncFd::register(std::fs::File::from(fd)) }.expect("register TUN"),
+            );
+            let reader = tun.clone();
+            Task::spawn_link(&slf, async move {
+                let mut buf = [0u8; 1281];
+                loop {
+                    let n = reader
+                        .async_io(Interest::READABLE, |mut f| f.read(&mut buf))
+                        .await
+                        .expect("TUN read");
+                    if n == 0 {
+                        break;
+                    }
+                    if n <= 1280
+                        && buf[0] >> 4 == 4
+                        && enqueue_overlay(&netstack_up, (id, vec![buf[..n].to_vec().into()]))
+                            .await
+                            .is_err()
+                    {
+                        break;
+                    }
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await;
+            Task::spawn_link(&slf, async move {
+                let mut rx = netstack_down.lock().await;
+                while let Some(batch) = rx.recv().await {
+                    for packet in batch {
+                        let data: &[u8] = packet.as_ref();
+                        if !data.is_empty() && data.len() <= 1280 && data[0] >> 4 == 4 {
+                            if let Err(e) = tun
+                                .async_io(Interest::WRITABLE, |mut f| f.write(data))
+                                .await
+                            {
+                                tracing::debug!(error=%e,"drop TUN packet");
+                            }
+                        }
+                    }
+                }
+            })
+            .await;
+            env.register(None, &slf).await?;
+            return Ok(Self { channel });
+        }
 
         Task::spawn_link(&slf, async move {
             netstack.run_tokio().await;
@@ -51,7 +110,10 @@ impl kameo::Actor for NetstackActor {
 
         Task::spawn_link(&slf, async move {
             while let Some(buf) = netstack_down_rx.recv_async().await {
-                if netstack_up.send((id, vec![buf.to_vec().into()])).is_err() {
+                if enqueue_overlay(&netstack_up, (id, vec![buf.to_vec().into()]))
+                    .await
+                    .is_err()
+                {
                     break;
                 }
             }
@@ -107,6 +169,10 @@ impl Message<Arc<ts_control::StateUpdate>> for NetstackActor {
         msg: Arc<ts_control::StateUpdate>,
         _ctx: &mut Context<Self, Self::Reply>,
     ) {
+        #[cfg(all(feature = "opal-tun", target_os = "linux"))]
+        if crate::gateway::MODE.get().is_some() {
+            return;
+        }
         let Some(self_node) = &msg.node else {
             return;
         };
