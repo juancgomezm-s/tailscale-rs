@@ -34,4 +34,13 @@ elif [[ $# == 1 ]]; then
 else
     exit 2
 fi
-"$here/guest" "$ipk" "$work"
+# Each run boots a new guest. Collect only the markers from verified transcripts.
+printf 'Commit %s\n' "$(git rev-parse HEAD)" >"$work/results"
+for run in 1 2; do
+    echo "BOOT=$run"
+    "$here/guest" "$ipk" "$work" | tee "$work/boot"
+    echo "BOOT=$run" >>"$work/results"
+    tr -d '\r' <"$work/boot" | grep -E '^([a-f0-9]{64}  |RAM_KiB=|SWAP_KiB=|DNS_OK$|HTTPS_KEY_OK$|NOISE_OK$|WAIT4_KiB=|SAMPLED_HWM_KiB=|PROCESS_SWAP_KiB=|DIAGNOSTIC_RC=|GUEST_RC=|PASS )' >>"$work/results"
+done
+mkdir -p target
+cp "$work/results" target/opal-control.txt

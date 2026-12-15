@@ -20,6 +20,8 @@ La prueba extrae el ejecutable de distribución y ejecuta `--diagnose` en QEMU M
 | PROCESS_SWAP_KiB y SWAP_KiB | Ambos deben ser cero |
 | DIAGNOSTIC_RC y GUEST_RC | Ambos deben ser cero |
 
-El verificador exige las tres marcas de conexión en ese orden y un pico de hasta 8192 KiB para el diagnóstico. Un reinicio del invitado, una consola incompleta o una respuesta HTTP sin Noise no cuentan como éxito. El valor de `wait4` ya está expresado en KiB. El BusyBox 1.35 de esta imagen multiplicó ese valor por cuatro al usar `time -v`, por lo que se mide directamente.
+El flujo inicia dos VM sucesivas con el mismo ejecutable. El verificador exige las tres marcas de conexión en ese orden y un pico de hasta 8192 KiB para el diagnóstico. Un reinicio del invitado, una consola incompleta o una respuesta HTTP sin Noise no cuentan como éxito. El valor de `wait4` ya está expresado en KiB. El BusyBox 1.35 de esta imagen multiplicó ese valor por cuatro al usar `time -v`, por lo que se mide directamente.
+
+Solo si los dos arranques pasan, el flujo conserva el IPK probado, su suma SHA-256 y las mediciones como artefacto durante 14 días. Dos compilaciones con la misma versión pueden producir hashes distintos.
 
 El ensayo abarca el establecimiento de la conexión. Validar el acceso a una cuenta requiere una autorización posterior fuera de los registros públicos. El consumo bajo carga y el pico del gateway completo se midieron en la [fase 6](../../openwrt/README.md) con Headscale. El consumo del emulador en el host no representa el del gateway.

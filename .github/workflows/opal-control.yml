@@ -25,3 +25,19 @@ jobs:
         run: python3 opal/official/actions/test_verify.py
       - name: Build IPK and check DNS, HTTPS and Noise in 128 MiB MIPS VM
         run: opal/official/actions/run
+      - name: Keep only the verified package, checksums and measurements
+        run: |
+          mkdir -p "$RUNNER_TEMP/opal-verified"
+          cp target/mipsel-unknown-linux-musl/opal/opal-rs_0.6.0-1_mips_siflower.ipk "$RUNNER_TEMP/opal-verified/"
+          cp target/opal-control.txt "$RUNNER_TEMP/opal-verified/Resultados.txt"
+          cp opal/official/actions/LEEME.md "$RUNNER_TEMP/opal-verified/"
+          cd "$RUNNER_TEMP/opal-verified"
+          sha256sum *.ipk > SHA256SUMS
+          grep -F "$(cut -d' ' -f1 SHA256SUMS)" Resultados.txt
+      - name: Upload the tested IPK
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: Opal-MIPS-F7.1
+          path: ${{ runner.temp }}/opal-verified/
+          if-no-files-found: error
+          retention-days: 14
