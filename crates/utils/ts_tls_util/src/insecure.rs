@@ -72,7 +72,11 @@ impl ServerCertVerifier for InsecureCertVerifier {
     }
 
     fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
-        rustls::crypto::aws_lc_rs::default_provider()
+        #[cfg(not(target_arch = "mips"))]
+        use rustls::crypto::aws_lc_rs as provider;
+        #[cfg(target_arch = "mips")]
+        use rustls::crypto::ring as provider;
+        provider::default_provider()
             .signature_verification_algorithms
             .supported_schemes()
     }

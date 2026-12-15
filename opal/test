@@ -1,0 +1,17 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+bin=target/mipsel-unknown-linux-musl/opal/opal-probe
+readelf -h "$bin" | grep -q 'little endian'
+readelf -h "$bin" | grep -q 'mips32r2'
+readelf -A "$bin" | grep -q 'FP ABI: Soft float'
+if readelf -l "$bin" | grep -q INTERP || readelf -d "$bin" | grep -q NEEDED; then
+    echo "dynamic dependency detected" >&2
+    exit 1
+fi
+qemu-mipsel -cpu 24Kc "$bin" --self-test
+for addr in 100.63.255.255:443 100.128.0.0:443 100.64.0.1:0 192.168.1.1:80; do
+    if msg=$(qemu-mipsel -cpu 24Kc "$bin" --connect "$addr" 2>&1); then exit 1; fi
+    echo "$msg" | grep -q 'expected a tailnet address'
+done
+echo "OK: 4 invalid destinations rejected"

@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+export CC_mipsel_unknown_linux_musl="$PWD/opal/cc"
+export CARGO_TARGET_MIPSEL_UNKNOWN_LINUX_MUSL_LINKER="$PWD/opal/cc"
+export AR_mipsel_unknown_linux_musl="$PWD/opal/ar"
+exec cargo build --locked -p tailscale --profile opal --features opal --bin opal-probe --target mipsel-unknown-linux-musl -Zbuild-std=std,panic_abort

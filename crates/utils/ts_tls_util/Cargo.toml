@@ -14,10 +14,16 @@ rust-version.workspace = true
 [dependencies]
 # Unconditionally required dependencies.
 tokio.workspace = true
-tokio-rustls = { version = "0.26", default-features = false, features = ["aws-lc-rs"] }
 tracing.workspace = true
 url.workspace = true
 webpki-roots = { version = "1.0" }
+
+# Use ring's portable backend on 32-bit MIPS.
+[target.'cfg(target_arch = "mips")'.dependencies]
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
+
+[target.'cfg(not(target_arch = "mips"))'.dependencies]
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws-lc-rs"] }
 
 [features]
 # enable the connect_insecure function, which doesn't validate tls certs

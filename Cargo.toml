@@ -253,6 +253,7 @@ ts_test_util.workspace = true
 workspace = true
 
 [features]
+opal = ["tokio/time"]
 # Enable the `axum` module, which enables you to run an `axum` HTTP server on top of a tailscale TCP
 # listener.
 axum = ["dep:axum"]
@@ -271,3 +272,15 @@ name = "tcp_echo"
 [[example]]
 name = "ssh_peer_lookup"
 required-features = ["ssh"]
+
+[profile.opal]
+inherits = "release"
+panic = "abort"
+codegen-units = 1
+lto = "thin"
+opt-level = "z"
+
+[[bin]]
+name = "opal-probe"
+path = "opal/main.rs"
+required-features = ["opal"]
