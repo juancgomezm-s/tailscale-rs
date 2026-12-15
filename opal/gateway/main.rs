@@ -35,18 +35,49 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .into(),
     );
     let dev = Device::new(&cfg, None).await?;
+    let managed = env::var_os("OPAL_MANAGED").is_some() && matches!(mode, Mode::Via(_));
+    let auth = std::path::Path::new("/var/run/opal-rs/auth-url");
     let mut last = None;
+    let mut online = None;
     loop {
         if let AuthState::NotAuthorized(url) = dev.is_authorized().await? {
             if last.as_ref() != Some(&url) {
-                eprintln!("Authorize privately {url}");
+                if managed {
+                    if online.is_some() {
+                        // Close the TUN and let procd start a new authorization cycle.
+                        return Err("authorization lost".into());
+                    }
+                    std::fs::write(auth, url.as_str())?;
+                } else {
+                    eprintln!("Authorize privately {url}");
+                }
                 last = Some(url);
             }
         } else {
-            println!("ONLINE {}", dev.ipv4_addr().await?);
-            break;
+            let local = dev.ipv4_addr().await?;
+            if !managed {
+                println!("ONLINE {local}");
+                break;
+            }
+            if let Some(previous) = online {
+                if previous != local {
+                    return Err("address changed".into());
+                }
+            } else {
+                if last.is_some() {
+                    std::fs::remove_file(auth)?;
+                }
+                let status = std::process::Command::new("/usr/libexec/opal-rs/policy")
+                    .arg("online")
+                    .arg(local.to_string())
+                    .status()?;
+                if !status.success() {
+                    return Err("could not activate routing".into());
+                }
+                online = Some(local);
+            }
         }
-        tokio::time::sleep(Duration::from_secs(1)).await;
+        tokio::time::sleep(Duration::from_secs(if online.is_some() { 15 } else { 1 })).await;
     }
     std::future::pending().await
 }

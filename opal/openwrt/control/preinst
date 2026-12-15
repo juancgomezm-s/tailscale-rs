@@ -1,0 +1,13 @@
+#!/bin/sh
+[ -z "$IPKG_INSTROOT" ] || exit 0
+model=$(uci -q get board_special.hardware.model)
+[ -n "$model" ] || model=$(cat /proc/gl-hw-info/model 2>/dev/null)
+[ "$model" = sft1200 ] && [ "$(cat /etc/glversion)" = 4.8.5 ] || {
+    echo 'Expected GL-SFT1200 firmware 4.8.5' >&2
+    exit 1
+}
+[ ! -f /etc/opal-rs/active ] && [ ! -f /etc/opal-rs/removing ] || exit 1
+df -k /usr | awk 'NR>1 && $(NF-2)+0>=10240 {ok=1} END{exit !ok}' || {
+    echo 'Need 10 MiB free on internal storage' >&2
+    exit 1
+}

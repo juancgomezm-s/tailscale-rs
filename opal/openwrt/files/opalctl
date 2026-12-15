@@ -1,0 +1,83 @@
+#!/bin/sh
+set -eu
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+umask 077
+[ "$(id -u)" = 0 ] || exit 1
+state=/etc/opal-rs
+run=/var/run/opal-rs
+policy=/usr/libexec/opal-rs/policy
+init=/etc/init.d/opal-rs
+include=/usr/libexec/opal-rs/firewall
+die() { echo "opalctl: $*" >&2; exit 1; }
+clean_uci() {
+    [ -z "$(uci changes firewall)" ] || die "pending firewall changes"
+}
+lock_ctl() {
+    exec 8>/var/lock/opal-rs.control
+    flock -n 8 || die "operation in progress"
+}
+case "${1:-}" in
+    check)
+        "$policy" check
+        ;;
+    enable)
+        [ "$#" = 3 ] || die "enable EXIT_IPV4 DNS_IPV4"
+        lock_ctl
+        [ ! -f "$state/active" ] && [ ! -f "$state/removing" ] || die "disable first"
+        "$policy" validate "$2" "$3"
+        "$policy" check
+        clean_uci
+        if uci -q get firewall.opal_rs >/dev/null; then die "include name in use"; fi
+        mkdir -p "$state"
+        chmod 700 "$state"
+        echo "$2 $3" >"$state/pending"
+        mv "$state/pending" "$state/active"
+        # Once armed, any error requires explicit disable. No fallback to WAN.
+        "$policy" guard
+        uci set firewall.opal_rs=include
+        uci set firewall.opal_rs.path="$include"
+        uci set firewall.opal_rs.reload=1
+        uci commit firewall
+        "$init" enable
+        "$init" start
+        ;;
+    disable)
+        lock_ctl
+        if [ ! -f "$state/active" ] && [ ! -f "$state/removing" ]; then exit 0; fi
+        clean_uci
+        "$init" disable
+        "$init" stop || :
+        for n in 1 2 3 4 5 6 7; do
+            [ -e /sys/class/net/opal0 ] || break
+            sleep 1
+        done
+        [ ! -e /sys/class/net/opal0 ] || die "TUN still active"
+        if [ "$(uci -q get firewall.opal_rs.path || :)" = "$include" ]; then
+            uci delete firewall.opal_rs
+            uci commit firewall
+        fi
+        if [ -f "$state/active" ]; then mv "$state/active" "$state/removing"; fi
+        "$policy" clear
+        rm -f "$state/removing" "$run/auth-url" "$run/address" "$run/error" "$run/pid"
+        echo "Normal forwarding restored. Device identity retained."
+        ;;
+    status)
+        if [ ! -f "$state/active" ]; then
+            if [ -f "$state/removing" ]; then die "incomplete cleanup, repeat disable"; fi
+            echo "DISABLED"
+        elif [ -f "$run/address" ] && [ -e /sys/class/net/opal0 ] &&
+             ip route show table 5214 | grep -q 'default dev opal0'; then
+            echo "TUN $(cat "$run/address")"
+        elif [ -s "$run/auth-url" ]; then
+            echo "AUTH_REQUIRED"
+        else
+            echo "WAITING"
+        fi
+        ;;
+    login)
+        [ -f "$state/active" ] && [ -s "$run/auth-url" ] || die "no pending authorization"
+        cat "$run/auth-url"
+        echo
+        ;;
+    *) die "check | enable EXIT_IPV4 DNS_IPV4 | login | status | disable" ;;
+esac

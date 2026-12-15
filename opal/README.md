@@ -56,3 +56,5 @@ Tras compilar, ejecutar `opal/bench/compare` con el mismo Rust nightly. Para inv
 La compilación para Opal reserva 16 KiB de recepción y 16 KiB de envío por socket TCP. El resto de las compilaciones conserva 64 KiB por sentido de forma predeterminada. Esta elección limita la ventana TCP y puede reducir el caudal en redes de alta latencia. El ejecutable opal-probe sigue siendo una prueba de conexión saliente. Los programas de carga solo se usan dentro de la VM.
 
 La [fase 4](gateway/README.md) añade el gateway IPv4 y la prueba de cierre de tráfico en una VM aislada.
+
+La [fase 5](openwrt/README.md) empaqueta el cliente IPv4 para GL.iNet 4.8.5 con procd, fw3 y rollback.

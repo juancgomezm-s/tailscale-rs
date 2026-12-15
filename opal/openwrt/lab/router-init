@@ -1,0 +1,11 @@
+#!/bin/sh
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+mount -t proc proc /proc
+mount -t sysfs sys /sys
+mount -t devtmpfs devtmpfs /dev
+mkdir -p /tmp/run /tmp/lock /tmp/.uci /tmp/log /tmp/state /tmp/tmp /dev/pts /run/netns
+mount -t devpts devpts /dev/pts
+echo INIT_BEGIN
+. /modules
+echo MODULES_DONE
+exec /sbin/procd -d 1

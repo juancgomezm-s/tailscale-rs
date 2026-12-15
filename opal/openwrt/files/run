@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+umask 077
+export OPAL_STATE_DIR=/etc/opal-rs OPAL_MANAGED=1
+run=/var/run/opal-rs
+[ ! -L "$run" ] && [ ! -L "$OPAL_STATE_DIR" ] || exit 1
+mkdir -p "$run"
+chmod 700 "$run" "$OPAL_STATE_DIR"
+rm -f "$run/address" "$run/auth-url"
+echo "$$" >"$run/pid"
+read -r via dns <"$OPAL_STATE_DIR/active"
+exec /usr/libexec/opal-rs/tun /usr/libexec/opal-rs/gateway --via "$via" 2>"$run/error"

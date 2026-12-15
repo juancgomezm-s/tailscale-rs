@@ -1,0 +1,68 @@
+#!/bin/sh
+[ "$$" = 1 ] && [ -f /opal-lab-only ] || exit 1
+export PATH=/bin
+mount -t proc proc /proc
+mount -t sysfs sys /sys
+mount -t devtmpfs devtmpfs /dev
+set -eu
+. /modules
+/bin/ip link set lo up
+/bin/ip link set eth0 up
+/bin/ip addr add 10.77.0.1/24 dev eth0
+/bin/ip route add 192.168.8.0/24 via 10.77.0.2
+/bin/ip route add 192.168.9.0/24 via 10.77.0.2
+/bin/ip addr add 198.18.0.10/32 dev lo
+/bin/ip netns add exit
+/bin/ip -n exit link set lo up
+pair(){
+ /bin/ip link add "$1" type veth peer name "$2"
+ /bin/ip link set "$2" netns exit
+ /bin/ip addr add "$3.1/24" dev "$1"
+ /bin/ip link set "$1" up
+ /bin/ip -n exit addr add "$3.2/24" dev "$2"
+ /bin/ip -n exit link set "$2" up
+}
+pair link0 inner 10.78.0
+pair external out0 203.0.113
+/bin/ip -n exit route add default via 203.0.113.1
+/bin/ip -n exit route add 10.77.0.0/24 via 10.78.0.1
+ex(){ /bin/ip netns exec exit "$@"; }
+echo 1 >/proc/sys/net/ipv4/ip_forward
+ex nft -f /exit.nft
+ex sh -c 'echo 1 >/proc/sys/net/ipv4/ip_forward'
+echo '127.0.0.1 localhost' >/etc/hosts
+cd /tmp/lab
+check tcp serve 0 &
+check udp serve 0 &
+/dns udp serve 0 &
+export GOMAXPROCS=2
+./headscale serve >hs 2>&1 &
+for i in $(seq 1 80); do [ -S headscale.sock ] && break; sleep .25; done
+./headscale users create opal
+mkdir -m700 /peer-state
+export OPAL_STATE_DIR=/peer-state
+ex tun /peer --exit >peer.log 2>&1 &
+for i in $(seq 1 120); do [ -s /peer-state/auth ] && break; sleep .25; done
+./headscale auth register --auth-id "$(cat /peer-state/auth)" --user opal
+sleep 4
+ex /up 100.64.0.1 exit
+./headscale nodes approve-routes --identifier 1 --routes '0.0.0.0/0,::/0'
+echo PEER_READY
+nc -l -p 9191 >auth
+./headscale auth register --auth-id "$(cat auth)" --user opal
+echo REGISTERED
+nc -l -p 9192 >/dev/null
+nft -f - <<'RULES'
+table inet observer {
+ chain ingress {
+  type filter hook input priority 0; policy accept;
+  iifname "eth0" ip daddr 198.18.0.10 counter
+ }
+}
+RULES
+echo OBSERVING
+nc -l -p 9193 >/dev/null
+nft list table inet observer
+ex nft list ruleset
+echo OBSERVED
+sleep 300

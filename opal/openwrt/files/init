@@ -1,0 +1,14 @@
+#!/bin/sh /etc/rc.common
+START=18
+STOP=89
+USE_PROCD=1
+
+start_service() {
+    [ -f /etc/opal-rs/active ] || return 0
+    /usr/libexec/opal-rs/policy guard || return 1
+    procd_open_instance
+    procd_set_param command /usr/libexec/opal-rs/run
+    procd_set_param respawn 120 5 5
+    procd_set_param term_timeout 5
+    procd_close_instance
+}

@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Only operate on a private disposable copy of the MIPS initramfs.
+set -euo pipefail
+[[ "$1" != / && -f "$1/opal-lab-only" && -f "$1/prod.ipk" ]] || exit 1
+cp "$(dirname "$0")/cold" "$1/etc/rc.d/S99lab"
+cd "$1"
+tar xOzf prod.ipk ./data.tar.gz | tar xzf -
+ln -s ../init.d/opal-rs etc/rc.d/S18opal-rs
+ln -s ../init.d/opal-rs etc/rc.d/K89opal-rs
+mkdir -m 700 etc/opal-rs
+echo "100.64.0.1 198.18.0.10" >etc/opal-rs/active
+sed -i '/^config service .hardware./a\  option model sft1200' etc/config/board_special
+sed -i '/option flow_offloading/s/1$/0/' etc/config/firewall
+cat >>etc/config/firewall <<'UCI'
+
+config include 'opal_rs'
+    option path '/usr/libexec/opal-rs/firewall'
+    option reload '1'
+UCI
+rm prod.ipk lab.ipk

@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+# Rebuild two isolated initramfs images from local, verified inputs.
+set -euo pipefail
+cd "$(dirname "$0")/../../.."
+: "${GL_ROOT:?unpacked GL-SFT1200 4.8.5 SquashFS}" "${M_KERNEL:?Malta vmlinuz}" "${X_KERNEL:?amd64 vmlinuz}"
+: "${M_MODROOT:?directory containing lib/modules}" "${X_MODROOT:?directory containing lib/modules}"
+: "${HEADSCALE:?static Headscale 0.29.8}" "${EXAMPLE:?Headscale example config}"
+v=${M_VERSION:-6.1.0-50-4kc-malta}
+xv=${X_VERSION:-6.12.117+deb13-amd64}
+logdir=$PWD/target/opal-vm
+mkdir -p "$logdir"
+work=$(mktemp -d "$logdir/tmp.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+export M_KERNEL X_KERNEL
+unset CARGO_TARGET_DIR
+opal/gateway/build
+opal/gateway/test
+python3 opal/openwrt/package.py
+out=target/mipsel-unknown-linux-musl/opal
+mkdir -p "$work"/{src,m/{usr/{libexec,lib,sbin,share},dev,tmp,run,sys,proc,overlay}}
+cp "$out"/opal-rs_0.5.0-1_mips_siflower.ipk "$work/m/prod.ipk"
+git archive HEAD | tar xf - -C "$work/src"
+# Keep HTTP key discovery and the peer authorization handoff in the disposable build.
+(
+    cd "$work/src"
+    sed -i '/cfg.requested_hostname/i\    cfg.control_server_url = "http://10.77.0.1:18080".parse()?;' opal/gateway/main.rs
+    sed -i 's@eprintln!("Authorize privately {url}");@std::fs::write(dir.join("auth"),url.path().rsplit(\x27/\x27).next().unwrap())?;@' opal/gateway/main.rs
+    features=opal-gateway,ts_control/insecure-keyfetch
+    CARGO_PROFILE_DEV_DEBUG=0 cargo build --locked -p tailscale --features "$features" --bin opal-gateway
+    cp target/debug/opal-gateway "$work/peer"
+    sed -i "s@--features opal-gateway @--features $features @" opal/gateway/build
+    opal/gateway/build
+    python3 opal/openwrt/package.py --lab "$out/opal-gateway.static"
+    cp "$out"/opal-rs_0.5.0-lab1_mips_siflower.ipk "$work/m/lab.ipk"
+)
+lab=$PWD/opal/openwrt/lab
+gw=$PWD/opal/gateway
+cp opal/lab/derp.yaml "$work/"
+cd "$work"
+gl=$GL_ROOT
+cp -a "$gl"/{bin,sbin,etc,lib} m/
+cp -a "$gl"/usr/{bin,libexec} m/usr/
+cp -a "$gl"/usr/lib/{*.so*,opkg,iptables} m/usr/lib/
+cp -a "$gl"/usr/sbin/{ip*tables*,xtables*} m/usr/sbin/
+cp -a "$gl"/usr/share/libubox m/usr/share/
+rm -f m/usr/lib/{libgio,libstdc++,libxml2,libglib,libntfs,libgetdns,libgcrypt,libgmp}*.so*
+ln -s tmp m/var
+rm -rf m/lib/modules m/etc/rc.d m/etc/modules.d m/etc/modules-boot.d m/etc/hotplug.d m/etc/uci-defaults
+mkdir -p m/etc/{rc.d,modules.d,modules-boot.d,hotplug.d} m/lib/modules/"$v"
+echo '::sysinit:/etc/init.d/rcS S boot' >m/etc/inittab
+cp "$lab"/router-test m/etc/rc.d/S99lab
+cp "$lab"/router-init m/init
+touch m/opal-lab-only
+modules(){
+    local modroot=$1 ver=$2 dir=$3 dest=$4 mod path name
+    shift 4
+    for mod; do modprobe -d "$modroot" -S "$ver" --show-depends "$mod"; done |
+    awk '$1=="insmod"&&!seen[$2]++{print $2}' |
+    while read -r path; do
+        name=$dest/$(basename "$path" .xz)
+        case $path in
+            *.ko.xz) xzcat "$path" >"$dir$name" ;;
+            *.ko) cp "$path" "$dir$name" ;;
+            *) exit 1 ;;
+        esac
+        echo "insmod $name"
+    done >"$dir/modules"
+}
+modules "$M_MODROOT" "$v" m "/lib/modules/$v" e1000 tun veth bridge ip_tables iptable_filter ip6table_filter iptable_nat iptable_mangle ip6table_mangle iptable_raw xt_tcpudp xt_TCPMSS xt_tcpmss xt_conntrack xt_MASQUERADE xt_nat xt_comment xt_limit xt_state xt_multiport xt_LOG ipt_REJECT ip6t_REJECT
+mkdir -p x/{bin,dev,etc/netns,proc,sys,tmp/lab,run/netns,var/run,lib64,lib/x86_64-linux-gnu}
+modules "$X_MODROOT" "$xv" x '' e1000 tun veth nf_tables nft_ct nft_chain_nat nft_masq nft_nat
+cp "$HEADSCALE" x/tmp/lab/headscale
+cp derp.yaml x/tmp/lab/
+sed -e 's@/var/lib/headscale@/tmp/lab@g;s@/var/run/headscale@/tmp/lab@g;s/127.0.0.1:8080/10.77.0.1:18080/g;s/disable_check_updates: false/disable_check_updates: true/;s/auto_update_enabled: true/auto_update_enabled: false/;s/^  urls:$/  urls: []/;/^    - https:.*derpmap/d;s/^  paths: \[\]/  paths: [derp.yaml]/' "$EXAMPLE" >x/tmp/lab/config.yaml
+for app in ip nft busybox; do cp "$(command -v "$app")" x/bin/; done
+for app in sh mount insmod cat seq mkdir sleep nc poweroff; do ln -s busybox x/bin/"$app"; done
+cp peer "$gw"/{exit.nft,up} x/
+cp "$lab"/peer-init x/init
+touch x/opal-lab-only
+gcc -static -Os -s "$gw"/tun.c -o x/bin/tun
+gcc -static -Os -s "$gw"/check.c -o x/bin/check
+sed 's/htons(9321)/htons(53)/' "$gw"/check.c >dns.c
+gcc -static -Os -s dns.c -o x/dns
+sed 's/198.18.0.10/192.168.8.1/' dns.c >local.c
+"$gw"/../cc -static -Os -s "$gw"/check.c -o m/check
+"$gw"/../cc -static -Os -s local.c -o m/dns
+for f in x/bin/{ip,nft} x/peer; do
+    ldd "$f" | awk '$2=="=>"{print $3}' | xargs -I% cp -L % x/lib/x86_64-linux-gnu/
+done
+cp -L /lib64/ld-linux-x86-64.so.2 x/lib64/
+(cd x; find . | cpio --quiet -o -H newc) >xi
+(cd m; find . | cpio --quiet -o -H newc | gzip -1) >mi.gz
+python3 "$lab/pair.py" "$logdir/phase5"
+cp -a m cold
+"$lab/cold-prepare" cold
+(cd cold; find . | cpio --quiet -o -H newc | gzip -1) >cold.gz
+rom=()
+if [[ -n "${QEMU_ROM:-}" ]]; then rom=(-L "$QEMU_ROM"); fi
+timeout 90 qemu-system-mipsel "${rom[@]}" -M malta -cpu 24Kf -m 128 -kernel "$M_KERNEL" \
+    -append 'console=ttyS0,115200 rdinit=/init panic=1 random.trust_cpu=on quiet' \
+    -initrd cold.gz -no-reboot -nodefaults -display none -serial stdio -nic none \
+    -device e1000,romfile= >"$logdir/phase5.cold" 2>&1
+python3 "$lab/check.py" "$logdir/phase5"

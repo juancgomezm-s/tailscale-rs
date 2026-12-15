@@ -1,0 +1,46 @@
+"""Check the two VM consoles and a separate cold start of the regular package."""
+from pathlib import Path
+import re
+import sys
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def check(router, peer, cold):
+    for tag in ("GL 4.8.5", "arch mips_siflower 10", "PRODUCTION_OK", "AUTH_PENDING",
+                "REGISTERED", "WARM", "DNS_OK", "RELOAD_OK", "BLOCKED lan", "BLOCKED guest",
+                "RESPAWN_OK", "BOOT_OK", "ROLLBACK_OK", "RESULT=0"):
+        require(router.splitlines().count(tag) == 1, tag)
+    for guard in ("disable GL network acceleration", "invalid exit or DNS", "routing priority in use"):
+        require(guard in router, guard)
+    require(router.count("/usr/libexec/opal-rs/gateway: OK") == 2, "integrity")
+    require(router.count("TUN 100.64.0.2") == 3, "identity reuse")
+    require(peer.count("Node opal-router registered") == 1, "registration")
+    require('iifname "eth0" ip daddr 198.18.0.10 counter packets 0 bytes 0' in peer, "WAN leak")
+    require("OBSERVED" in peer and re.search(r"counter packets [1-9]\d* bytes \d+ masquerade", peer), "NAT")
+    for proto in ("tcp", "udp"):
+        retries = re.findall(fr"^PASS {proto} source=203\.0\.113\.2 frames=32 retries=(\d+)$", router, re.M)
+        require(len(retries) == 10, proto)
+        print(proto, "10 sessions, application retries", sum(map(int, retries)))
+    require("PASS udp source=203.0.113.2 frames=2 " in router, "DNS redirect")
+    require("PASS tcp source=192.168.8.2 frames=1 " in router, "WAN restoration")
+    require(re.search(r"^SwapTotal:\s+0 kB$", router, re.M), "swap")
+    samples = re.findall(r"^MEM (\w+) (\d+) (\d+) (\d+)$", router, re.M)
+    for stage, limit in (("idle", 8), ("load", 20)):
+        rss = [int(r) for s, r, _, _ in samples if s == stage]
+        require(rss and max(rss) <= limit * 1024, stage)
+        print(stage, "maximum RSS KiB", max(rss))
+    require(all(int(s) == 0 for _, _, _, s in samples), "VmSwap")
+    peak = re.search(r"^VmHWM:\s+(\d+) kB$", router, re.M)
+    require(peak and int(peak[1]) <= 25 * 1024, "high-water mark")
+    print("process peak KiB", peak[1])
+    for tag in ("BOOT_OFFLINE_OK", "OFFLINE_ROLLBACK_OK", "COLD_RESULT=0"):
+        require(tag in cold.splitlines(), tag)
+    print("PASS lifecycle, isolation and rollback")
+
+
+if __name__ == "__main__":
+    check(*(Path(sys.argv[1] + ext).read_text() for ext in (".m", ".x", ".cold")))

@@ -1,3 +1,6 @@
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
 // Offline TCP/UDP source and payload check. Each reply starts with observed source IP.
 #include <arpa/inet.h>
 #include <assert.h>

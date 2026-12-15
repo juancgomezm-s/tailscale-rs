@@ -1,0 +1,171 @@
+#!/bin/sh
+# Owned routing table, two bridge selectors and dedicated fw3 hooks.
+set -eu
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+umask 077
+state=/etc/opal-rs
+run=/var/run/opal-rs
+table=5214
+fail() { echo "opal-rs: $*" >&2; exit 1; }
+valid_ip() {
+    case "$1" in ""|*[!0-9.]*) return 1 ;; esac
+    echo "$1" | awk -F. -v role="$2" '
+      NF!=4 {exit 1}
+      {for(i=1;i<=4;i++) if($i!~/^(0|[1-9][0-9]?[0-9]?)$/ || $i>255) exit 1
+       if(role=="tail") exit !($1==100 && $2>=64 && $2<128)
+       exit ($1==0 || $1==127 || $1>=224 || ($1==100 && $2>=64 && $2<128) || ($1==169 && $2==254))}'
+}
+platform() {
+    model=$(uci -q get board_special.hardware.model || :)
+    [ -n "$model" ] || model=$(cat /proc/gl-hw-info/model 2>/dev/null || :)
+    [ "$model" = sft1200 ] || fail "expected sft1200"
+    [ "$(cat /etc/glversion)" = 4.8.5 ] || fail "requires GL 4.8.5"
+    [ -c /dev/net/tun ] || fail "missing TUN"
+    [ -x /sbin/fw3 ] && [ -x /usr/libexec/ip-full ] || fail "fw3/ip-full missing"
+    iptables -V | grep -q legacy || fail "requires iptables legacy"
+    [ ! -L "$state" ] && [ ! -L "$run" ] || fail "unsafe directory"
+}
+acceleration() {
+    for option in flow_offloading flow_offloading_hw; do
+        case "$(uci -q get firewall.@defaults[0].$option || :)" in
+            0|off|false|'') ;;
+            *) fail "disable GL network acceleration before activation" ;;
+        esac
+    done
+    rules=$(iptables -S)
+    case "$rules" in *"-j FLOWOFFLOAD"*) fail "offload rule still active" ;; esac
+}
+# Guard survives the disappearance of opal0 and fw3 chain rebuilds.
+routes() {
+    for family in -4 -6; do
+        ip "$family" route replace unreachable default table "$table" metric 32760
+        pref=2
+        for dev in br-lan br-guest; do
+            if ! ip "$family" rule show | grep -Eq "^$pref:.*iif $dev .*lookup $table( |$)"; then
+                ip "$family" rule add pref "$pref" iif "$dev" table "$table"
+            fi
+            pref=3
+        done
+    done
+}
+hook() {
+    tool=$1; tab=$2; parent=$3; child=$4
+    if [ "$action" = clear ]; then
+        while "$tool" -w 5 -t "$tab" -C "$parent" -j "$child" 2>/dev/null; do
+            "$tool" -w 5 -t "$tab" -D "$parent" -j "$child"
+        done
+        if "$tool" -w 5 -t "$tab" -S "$child" >/dev/null 2>&1; then
+            "$tool" -w 5 -t "$tab" -F "$child"
+            "$tool" -w 5 -t "$tab" -X "$child"
+        fi
+    elif ! "$tool" -w 5 -t "$tab" -C "$parent" -j "$child" 2>/dev/null; then
+        "$tool" -w 5 -t "$tab" -I "$parent" 1 -j "$child"
+    fi
+}
+hooks() {
+    hook iptables filter FORWARD OPAL_FWD
+    hook iptables filter INPUT OPAL_IN
+    hook ip6tables filter FORWARD OPAL_FWD
+    hook ip6tables filter INPUT OPAL_IN
+    hook iptables mangle FORWARD OPAL_MSS
+    hook iptables nat POSTROUTING OPAL_NAT
+    hook iptables nat PREROUTING OPAL_DNS
+}
+firewall() {
+    # Restore only the named chains. No flush of system tables.
+    for proto in iptables-restore ip6tables-restore; do
+        {
+            echo '*filter'
+            echo ':OPAL_FWD - [0:0]'
+            echo ':OPAL_IN - [0:0]'
+            for dev in br-lan br-guest; do
+                for transport in udp tcp; do
+                    echo "-A OPAL_IN -i $dev -p $transport --dport 53 -j DROP"
+                done
+                if [ "$proto" = iptables-restore ]; then
+                    echo "-A OPAL_FWD -i $dev -d 100.64.0.0/10 -j DROP"
+                    echo "-A OPAL_FWD -i $dev -o opal0 -j ACCEPT"
+                    echo "-A OPAL_FWD -i opal0 -o $dev -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT"
+                fi
+                echo "-A OPAL_FWD -i $dev -j DROP"
+            done
+            echo '-A OPAL_IN -i opal0 -j DROP'
+            echo '-A OPAL_FWD -i opal0 -j DROP'
+            echo '-A OPAL_FWD -o opal0 -j DROP'
+            echo COMMIT
+        } | "$proto" -n
+    done
+    iptables-restore -n <<RULES
+*mangle
+:OPAL_MSS - [0:0]
+-A OPAL_MSS -o opal0 -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --set-mss 1240
+-A OPAL_MSS -i opal0 -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --set-mss 1240
+COMMIT
+*nat
+:OPAL_NAT - [0:0]
+:OPAL_DNS - [0:0]
+-A OPAL_NAT -o opal0 -j MASQUERADE
+-A OPAL_DNS -i br-lan -p tcp --dport 53 -j DNAT --to-destination $dns
+-A OPAL_DNS -i br-lan -p udp --dport 53 -j DNAT --to-destination $dns
+-A OPAL_DNS -i br-guest -p tcp --dport 53 -j DNAT --to-destination $dns
+-A OPAL_DNS -i br-guest -p udp --dport 53 -j DNAT --to-destination $dns
+COMMIT
+RULES
+    hooks
+}
+action=${1:-}
+exec 9>/var/lock/opal-rs.policy
+flock 9
+case "$action" in
+    check)
+        platform
+        acceleration
+        grep -q '^SwapTotal: *0 ' /proc/meminfo || fail "swap enabled"
+        awk '/^MemAvailable:/ && $2>=32768 {ok=1} END{exit !ok}' /proc/meminfo || fail "need 32 MiB available"
+        [ "$(cat /proc/sys/net/ipv4/ip_forward)" = 1 ] || fail "forwarding disabled"
+        ip link show br-lan >/dev/null || fail "missing br-lan"
+        [ ! -e /sys/class/net/opal0 ] || fail "opal0 in use"
+        for family in -4 -6; do
+            if ip "$family" rule show | grep -Eq '^[1-3]:|lookup 5214( |$)'; then fail "routing priority in use"; fi
+            [ -z "$(ip "$family" route show table "$table" 2>/dev/null || :)" ] || fail "table in use"
+        done
+        for tool in iptables-save ip6tables-save; do
+            all=$("$tool")
+            case "$all" in *OPAL_*) fail "firewall name conflict" ;; esac
+        done
+        echo 'Preflight OK'
+        ;;
+    validate)
+        valid_ip "${2:-}" tail && valid_ip "${3:-}" dns || fail "invalid exit or DNS IPv4"
+        ;;
+    guard|online)
+        [ -f "$state/active" ] || exit 1
+        routes
+        read -r via dns <"$state/active"
+        valid_ip "$via" tail && valid_ip "$dns" dns || fail "bad configuration"
+        firewall
+        if [ "$action" = online ]; then
+            platform
+            acceleration
+            valid_ip "$2" tail && [ "$2" != "$via" ] || fail "invalid local IP"
+            ip addr add "$2/32" dev opal0
+            ip link set opal0 mtu 1280 txqueuelen 128 up
+            echo 0 >/proc/sys/net/ipv4/conf/opal0/rp_filter
+            ip route replace default dev opal0 table "$table" metric 10
+            echo "$2" >"$run/address"
+        fi
+        ;;
+    clear)
+        [ ! -f "$state/active" ] || fail "still armed"
+        hooks
+        for family in -4 -6; do
+            pref=2
+            for dev in br-lan br-guest; do
+                while ip "$family" rule del pref "$pref" iif "$dev" table "$table" 2>/dev/null; do :; done
+                pref=3
+            done
+            ip "$family" route del unreachable default table "$table" metric 32760 2>/dev/null || :
+        done
+        ;;
+    *) exit 2 ;;
+esac

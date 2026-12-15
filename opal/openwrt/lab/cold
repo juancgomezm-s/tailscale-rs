@@ -1,0 +1,32 @@
+#!/bin/sh
+# Simulate the next cold start with the normal (HTTPS-only) package and no uplink.
+exec >/dev/console 2>&1
+[ -f /opal-lab-only ] || exit 1
+trap 'echo COLD_RESULT=$?; echo b >/proc/sysrq-trigger' EXIT
+set -eu
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+grep -q '^SwapTotal: *0 ' /proc/meminfo
+/etc/init.d/opal-rs enabled
+ip rule show
+ip route show table 5214
+ip link add br-lan type bridge
+ip link set br-lan up
+ip addr add 192.168.8.1/24 dev br-lan
+ip link set eth0 up
+ip addr add 10.77.0.2/24 dev eth0
+ip route add default via 10.77.0.1
+echo 1 >/proc/sys/net/ipv4/ip_forward
+fw3 -q start
+iptables -C FORWARD -j OPAL_FWD
+ip6tables -C FORWARD -j OPAL_FWD
+ip rule show | grep -q 'iif br-lan lookup 5214'
+if ip route get 198.18.0.10 from 192.168.8.2 iif br-lan; then exit 21; fi
+for n in $(seq 1 20); do [ -e /sys/class/net/opal0 ] && break; sleep 1; done
+[ -e /sys/class/net/opal0 ]
+[ "$(opalctl status)" = WAITING ]
+echo BOOT_OFFLINE_OK
+pid=$(cat /var/run/opal-rs/pid)
+grep -E '^Vm(HWM|RSS|Swap)' /proc/$pid/status
+opalctl disable
+ip route get 198.18.0.10 from 192.168.8.2 iif br-lan
+echo OFFLINE_ROLLBACK_OK

@@ -1,0 +1,156 @@
+#!/bin/sh
+exec >/dev/console 2>&1
+[ -f /opal-lab-only ] || exit 1
+trap 'rc=$?; echo RESULT=$rc; if [ -s /var/run/opal-rs/error ]; then head -c 240 /var/run/opal-rs/error; fi; echo b >/proc/sysrq-trigger' EXIT
+set -eu
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+echo "GL $(cat /etc/glversion)"
+opkg print-architecture
+grep -E '^MemAvailable:|^SwapTotal:' /proc/meminfo
+grep -q '^SwapTotal: *0 ' /proc/meminfo
+ip link set lo up
+ip link set eth0 up
+ip addr add 10.77.0.2/24 dev eth0
+ip route add default via 10.77.0.1
+echo 1 >/proc/sys/net/ipv4/ip_forward
+mount -t tmpfs -o size=16m tmpfs /overlay
+cp -a /etc /overlay/
+mount -o bind /overlay/etc /etc
+df -k /etc
+uci set board_special.hardware.model=sft1200
+uci commit board_special
+for ns in lan guest; do
+ num=8
+ [ "$ns" = lan ] || num=9
+ ip netns add "$ns"
+ ip link add "br-$ns" type bridge
+ ip link add "port$num" type veth peer name client
+ ip link set client netns "$ns"
+ ip link set "port$num" master "br-$ns"
+ ip link set "port$num" up
+ ip link set "br-$ns" up
+ ip addr add "192.168.$num.1/24" dev "br-$ns"
+ ip -n "$ns" link set lo up
+ ip -n "$ns" link set client up
+ ip -n "$ns" addr add "192.168.$num.2/24" dev client
+ ip -n "$ns" route add default via "192.168.$num.1"
+done
+opkg install /prod.ipk
+[ "$(opalctl status)" = DISABLED ]
+if opalctl check; then exit 10; fi
+uci set firewall.@defaults[0].flow_offloading=0
+uci set firewall.@defaults[0].flow_offloading_hw=0
+uci set firewall.@defaults[0].forward=ACCEPT
+uci commit firewall
+fw3 -q start
+opalctl check
+cp /etc/config/firewall /initial
+opkg remove opal-rs
+echo PRODUCTION_OK
+opkg install /lab.ipk
+if opalctl enable 192.168.1.1 198.18.0.10; then exit 11; fi
+ip rule add pref 2 lookup main
+if opalctl enable 100.64.0.1 198.18.0.10; then exit 12; fi
+ip rule del pref 2 lookup main
+opalctl enable 100.64.0.1 198.18.0.10
+echo ENABLED
+/etc/init.d/opal-rs enabled
+ip rule list
+ip route show table 5214
+iptables -S OPAL_FWD
+ubus call service list '{"name":"opal-rs"}'
+run=/var/run/opal-rs
+for n in $(seq 1 65); do [ -s "$run/auth-url" ] && break; sleep 1; done
+[ "$(opalctl status)" = AUTH_REQUIRED ]
+echo AUTH_PENDING
+id=$(opalctl login)
+echo "${id##*/}" | nc 10.77.0.1 9191
+ready(){
+ for n in $(seq 1 65); do
+    if [ -s "$run/address" ] && ip route show table 5214 | grep -q 'default dev opal0'; then
+        opalctl status
+        return
+    fi
+    sleep 1
+ done
+ return 1
+}
+ready
+[ ! -e "$run/auth-url" ]
+echo REGISTERED
+echo begin | nc 10.77.0.1 9192
+warm(){
+ for n in $(seq 1 45); do
+    if ip netns exec lan ping -c 1 -W 1 198.18.0.10 >/dev/null; then return; fi
+ done
+ return 1
+}
+warm
+echo WARM
+pid=$(cat "$run/pid")
+echo idle >/phase
+(
+ while [ -r "/proc/$pid/status" ]; do
+   read -r stage </phase || continue
+   awk -v s="$stage" '/^VmRSS:/{rss=$2}/^VmHWM:/{peak=$2}/^VmSwap:/{print "MEM",s,rss,peak,$2}' "/proc/$pid/status"
+   sleep 1
+ done
+) &
+sleep 4
+ip netns exec lan /dns udp 203.0.113.2 2
+echo DNS_OK
+echo load >/phase
+jobs=""
+for i in 1 2 3 4 5; do
+ for ns in lan guest; do
+  for proto in tcp udp; do
+   ip netns exec "$ns" /check "$proto" 203.0.113.2 32 &
+   jobs="$jobs $!"
+  done
+ done
+done
+for job in $jobs; do wait "$job"; done
+sleep 2
+echo rest >/phase
+grep -E '^Vm(HWM|RSS|Swap)' /proc/$pid/status
+fw3 -q reload
+iptables -S FORWARD | head -4
+iptables -C FORWARD -j OPAL_FWD
+ip netns exec guest /check tcp 203.0.113.2 1
+echo RELOAD_OK
+kill -9 "$pid"
+sleep 1
+for ns in lan guest; do
+ if ip netns exec "$ns" ping -c1 -W1 198.18.0.10 >/dev/null 2>&1; then exit 13; fi
+ echo "BLOCKED $ns"
+done
+for i in $(seq 1 20); do [ "$(cat "$run/pid")" != "$pid" ] && break; sleep 1; done
+[ "$(cat "$run/pid")" != "$pid" ]
+ready
+warm
+ip netns exec guest /check udp 203.0.113.2 1
+echo RESPAWN_OK
+/etc/init.d/opal-rs stop
+sleep 2
+[ ! -e /sys/class/net/opal0 ]
+if ip netns exec lan ping -c1 -W1 198.18.0.10 >/dev/null 2>&1; then exit 14; fi
+/etc/rc.d/S18opal-rs boot
+ready
+warm
+ip netns exec lan /check tcp 203.0.113.2 1
+echo BOOT_OK
+echo end | nc 10.77.0.1 9193
+sleep 2
+opalctl disable
+opalctl disable
+[ "$(opalctl status)" = DISABLED ]
+cmp /etc/config/firewall /initial
+[ -s /etc/opal-rs/keys.json ]
+if iptables-save | grep -q OPAL_; then exit 15; fi
+if ip6tables-save | grep -q OPAL_; then exit 16; fi
+if ip rule show | grep -q 5214; then exit 17; fi
+if ip -6 rule show | grep -q 5214; then exit 18; fi
+ip netns exec lan /check tcp 192.168.8.2 1
+opkg remove opal-rs
+[ ! -e /usr/sbin/opalctl ] && [ ! -e /usr/libexec/opal-rs/gateway ] || exit 19
+echo ROLLBACK_OK
