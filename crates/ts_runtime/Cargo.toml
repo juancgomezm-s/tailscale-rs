@@ -59,6 +59,8 @@ itertools.workspace = true
 tokio-test = "0.4"
 
 [features]
+# Keep the memory choice explicit for embedded clients.
+small-tcp-buffers = []
 console = ["kameo/console"]
 otel = ["kameo/otel", "kameo/tracing"]
 

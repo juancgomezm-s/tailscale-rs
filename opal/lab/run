@@ -3,33 +3,46 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 : "${KERNEL:?Linux amd64 kernel required}" "${HEADSCALE:?static Headscale 0.29.8}" "${EXAMPLE:?config-example.yaml from v0.29.8}"
+mode=${1:-auth}
+case "$mode" in
+    auth) limit=180 ;;
+    load|load-base) limit=900 ;;
+    *) echo "Usage: $0 [auth|load|load-base]" >&2; exit 2 ;;
+esac
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/src" "$tmp/root"/{dev,proc,sys,bin,etc,tmp/lab}
 git archive HEAD | tar -x -C "$tmp/src"
 (
     cd "$tmp/src"
+    unset CARGO_TARGET_DIR
+    if [[ "$mode" != auth ]]; then
+        exec ./opal/load/prepare "$tmp/root" "$mode"
+    fi
     # Restrict cleartext key discovery to this throwaway loopback-only build.
     sed -i '/config.requested_hostname/a\    config.control_server_url = "http://127.0.0.1:18080".parse()?;' opal/main.rs
     sed -i 's/--features opal /--features opal,ts_control\/insecure-keyfetch /' opal/build
-    unset CARGO_TARGET_DIR
     ./opal/build
     cp target/mipsel-unknown-linux-musl/opal/opal-probe.static "$tmp/root/probe"
 )
-cp opal/lab/init "$tmp/root/"
+if [[ "$mode" == auth ]]; then cp opal/lab/init "$tmp/root/"; fi
 chmod +x "$tmp/root/init"
 touch "$tmp/root/opal-lab-only"
 cp "$(command -v busybox)" "$(command -v qemu-mipsel)" "$tmp/root/bin/"
-for app in sh mount ip seq sleep tail head mkdir grep sed cat poweroff awk stat cut; do
+for app in sh mount ip seq sleep tail head mkdir grep sed cat poweroff awk stat cut insmod rm; do
     ln -s busybox "$tmp/root/bin/$app"
 done
 cp "$HEADSCALE" "$tmp/root/tmp/lab/headscale"
 cp opal/lab/derp.yaml "$tmp/root/tmp/lab/"
 sed -e 's@/var/lib/headscale@/tmp/lab@g;s@/var/run/headscale@/tmp/lab@g;s/127.0.0.1:8080/127.0.0.1:18080/g;s/disable_check_updates: false/disable_check_updates: true/;s/auto_update_enabled: true/auto_update_enabled: false/;s/^  urls:$/  urls: []/;/^    - https:.*derpmap/d;s/^  paths: \[\]/  paths: [derp.yaml]/' "$EXAMPLE" >"$tmp/root/tmp/lab/config.yaml"
 (cd "$tmp/root"; find . | cpio --quiet -o -H newc) >"$tmp/ram"
-timeout 180 qemu-system-x86_64 -machine pc,accel=tcg -cpu max -m 768 -smp 2 \
+timeout "$limit" qemu-system-x86_64 -machine pc,accel=tcg -cpu max -m 768 -smp 2 \
     -kernel "$KERNEL" -initrd "$tmp/ram" -append 'console=ttyS0 quiet panic=-1 random.trust_cpu=on' \
     -no-reboot -nodefaults -display none -serial stdio -nic none | tee "$tmp/result"
+if [[ "$mode" != auth ]]; then
+    python3 "$tmp/src/opal/load/check.py" "$tmp/result"
+    exit 0
+fi
 grep -q 'approval required round=1' "$tmp/result"
 test "$(grep -c 'approval required' "$tmp/result")" = 1
 test "$(grep -c 'Tailnet IPv4: 100.64.0.1' "$tmp/result")" = 2

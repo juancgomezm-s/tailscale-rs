@@ -48,3 +48,9 @@ La variante temporal usa HTTP local para obtener la clave de control de Headscal
 ### Comparación de lenguajes
 
 Tras compilar, ejecutar `opal/bench/compare` con el mismo Rust nightly. Para invertir el orden usar `ORDER="cpp rust" opal/bench/compare`. El binario de viaje sigue en Rust. El código de ensayo se enlaza con un controlador C común exclusivamente para esta comparación.
+
+## Tercera fase
+
+[Protocolo de carga y reproducción](load/README.md) · [Mediciones de tráfico y memoria](FASE3.md).
+
+La compilación para Opal reserva 16 KiB de recepción y 16 KiB de envío por socket TCP. El resto de las compilaciones conserva 64 KiB por sentido de forma predeterminada. Esta elección limita la ventana TCP y puede reducir el caudal en redes de alta latencia. El ejecutable opal-probe sigue siendo una prueba de conexión saliente. Los programas de carga solo se usan dentro de la VM.

@@ -117,7 +117,12 @@ impl kameo::Actor for Runtime {
             (
                 env.clone(),
                 netstack::netcore::Config {
-                    tcp_buffer_size: 64 * 1024,
+                    // smoltcp allocates separate transmit and receive buffers.
+                    tcp_buffer_size: if cfg!(feature = "small-tcp-buffers") {
+                        16 * 1024
+                    } else {
+                        64 * 1024
+                    },
                     command_channel_capacity: Some(128),
                     ..Default::default()
                 },

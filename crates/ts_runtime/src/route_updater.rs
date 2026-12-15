@@ -51,6 +51,15 @@ impl RouteUpdater {
             )
             .entered();
 
+            // Outbound traffic marks a peer active and starts authenticated
+            // path discovery. Keep the WireGuard route even when there is no
+            // DERP fallback yet. No plaintext underlay route is introduced.
+            for route in &peer.accepted_routes {
+                routes
+                    .overlay_out_routes
+                    .insert(*route, OutboundRouteAction::Wireguard(*id));
+            }
+
             let (transport_id, ep) = if let Some((transport_id, ep)) = self.best_paths.get(id) {
                 (*transport_id, ep.clone())
             } else if let Some(region) = peer.derp_region
@@ -75,12 +84,6 @@ impl RouteUpdater {
             span.record("ep", tracing::field::debug(&ep));
 
             tracing::trace!(?ep, ?transport_id, "selected route for peer");
-
-            for route in &peer.accepted_routes {
-                routes
-                    .overlay_out_routes
-                    .insert(*route, OutboundRouteAction::Wireguard(*id));
-            }
         }
 
         routes

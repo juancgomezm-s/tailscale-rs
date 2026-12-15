@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Called from a disposable source checkout by opal/lab/run.
+set -euo pipefail
+root=$1
+mode=$2
+: "${DUMMY_KO:?Supply uncompressed dummy.ko matching the VM kernel}"
+cp "$DUMMY_KO" "$root/dummy.ko"
+cp opal/load/init "$root/init"
+export CARGO_PROFILE_DEV_DEBUG=0
+features=opal-load,ts_control/insecure-keyfetch
+cargo build --locked -p tailscale --features "$features" --bin opal-load
+cp target/debug/opal-load "$root/peer"
+# Copy the shared libraries and loader needed by the x86-64 echo server.
+ldd "$root/peer" | awk '$2=="=>" && $3~/^\//{print $3} $1~/^\//{print $1}' |
+while read -r lib; do
+    mkdir -p "$root$(dirname "$lib")"
+    cp -L "$lib" "$root$lib"
+done
+if [[ "$mode" == load ]]; then features="$features,ts_runtime/small-tcp-buffers"; fi
+sed -i "s@--features opal @--features $features @;s/opal-probe/opal-load/g" opal/build
+./opal/build
+cp target/mipsel-unknown-linux-musl/opal/opal-load.static "$root/probe"

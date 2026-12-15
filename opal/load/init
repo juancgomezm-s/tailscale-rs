@@ -1,0 +1,78 @@
+#!/bin/sh
+[ "$$" = 1 ] && [ -f /opal-lab-only ] || exit 1
+export PATH=/bin
+mount -t proc proc /proc
+mount -t sysfs sys /sys
+mount -t devtmpfs devtmpfs /dev
+trap 'poweroff -f' EXIT
+set -eu
+ip link set lo up
+insmod /dummy.ko
+ip link set dummy0 up
+ip addr add 10.77.0.5/24 dev dummy0
+echo '127.0.0.1 localhost' >/etc/hosts
+grep SwapTotal /proc/meminfo
+grep -q '^SwapTotal: *0 ' /proc/meminfo
+cd /tmp/lab
+export GOMAXPROCS=2
+./headscale serve >hs 2>&1 &
+for i in $(seq 1 60); do [ -S headscale.sock ] && break; sleep .25; done
+./headscale users create opal
+mkdir -m700 /peer-state /client-state
+register() {
+    for i in $(seq 1 240); do
+        if [ -s /$1.auth ]; then
+            ./headscale auth register --auth-id "$(cat /$1.auth)" --user opal
+            rm /$1.auth
+            return
+        fi
+        kill -0 "$2" || return 1
+        sleep .25
+    done
+    return 1
+}
+/peer peer &
+server=$!
+register peer "$server"
+sleep 4
+qemu-mipsel -B 0x100000000 -cpu 24Kc /probe client >client.log 2>&1 &
+pid=$!
+(
+    while [ -r /proc/$pid/smaps ]; do
+        phase=$(awk '/^PHASE /{p=$2} END{print p?p:"startup"}' client.log)
+        read -r stamp ignored </proc/uptime
+        awk -v stage="$phase" -v stamp="$stamp" '
+          /^[0-9a-f]+-[0-9a-f]+ / {
+              guest=(length($1)==19 && substr($1,1,1)=="1")
+              image=($NF=="/probe")
+          }
+          /^Rss:/ {
+              total+=$2
+              if(guest){rss+=$2; if(image)code+=$2}
+          }
+          END {if(rss)print "MEM",stage,stamp,rss,code+0,rss-code,total}
+        ' /proc/$pid/smaps || break
+        sleep .25
+    done
+) &
+register client "$pid"
+(
+    while kill -0 "$pid" 2>/dev/null; do
+        if grep -q '^PHASE rest5' client.log; then
+            ip link set dummy0 down
+            ip link set lo down
+            echo LINK_DOWN
+            sleep 6
+            ip link set lo up
+            ip link set dummy0 up
+            echo LINK_UP
+            break
+        fi
+        sleep .2
+    done
+) &
+rc=0
+wait "$pid" || rc=$?
+cat client.log
+test "$rc" -eq 0
+echo SUCCESS

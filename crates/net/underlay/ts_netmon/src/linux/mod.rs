@@ -71,11 +71,13 @@ fn route_state(handle: Handle) -> impl Stream<Item = Result<Event, rtnetlink::Er
 }
 
 fn init_state(handle: Handle) -> impl Stream<Item = io::Result<Event>> {
-    use tokio_stream::StreamExt;
-
-    link_state(handle.clone())
-        .merge(addr_state(handle.clone()))
-        .merge(route_state(handle))
+    // Linux only permits one active dump per netlink socket. execute() submits
+    // immediately, so even chained streams must defer constructing the next dump.
+    let addresses = handle.clone();
+    let routes = handle.clone();
+    link_state(handle)
+        .chain(futures_util::stream::once(async move { addr_state(addresses) }).flatten())
+        .chain(futures_util::stream::once(async move { route_state(routes) }).flatten())
         .map_err(io::Error::other)
 }
 
