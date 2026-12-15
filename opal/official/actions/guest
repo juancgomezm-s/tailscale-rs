@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Run the unmodified MIPS IPK in a RAM-only Malta guest. Never forward host secrets.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+ipk=$(realpath "${1:?path to IPK}")
+assets=$(realpath "${2:?path to directory with verified Debian packages}")
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cd "$work"
+sha256sum "$ipk"
+tar -xOzf "$ipk" ./data.tar.gz >data.tar.gz
+mkdir -p root/{bin,dev,etc,proc,sys,tmp}
+tar -xOzf data.tar.gz ./usr/libexec/opal-rs/gateway >root/gateway
+chmod 755 root/gateway
+readelf -h root/gateway | grep -q 'mips32r2'
+readelf -h root/gateway | grep -q 'little endian'
+readelf -A root/gateway | grep -q 'FP ABI: Soft float'
+grep -aq 'controlplane.tailscale.com' root/gateway
+if grep -aEq 'OPAL_LAB_|control\.opal\.test|proxy\.opal\.test|10\.77\.0\.1:18080' root/gateway; then
+    echo 'Refusing lab binary' >&2
+    exit 2
+fi
+sha256sum root/gateway
+(
+    cd "$assets"
+    sha256sum -c "$here/debian.sha256"
+)
+dpkg-deb -x "$assets/malta.deb" kernel
+dpkg-deb -x "$assets/busy.deb" busy
+v=6.1.0-50-4kc-malta
+cp "kernel/lib/modules/$v/kernel/drivers/net/ethernet/intel/e1000/e1000.ko" root/
+cp busy/bin/busybox root/bin/
+zig cc -target mipsel-linux-musl -mcpu=mips32r2 -msoft-float -static -Os -Wall -Wextra -Werror -s \
+    "$here/measure.c" -o root/measure
+for app in sh mount awk grep insmod ip sleep cat; do ln -s busybox "root/bin/$app"; done
+cp "$here/init" root/init
+chmod +x root/init
+touch root/opal-control-test
+(cd root; find . | cpio --quiet -o -H newc | gzip -1) >ram.gz
+rom=()
+if [[ -n "${QEMU_ROM:-}" ]]; then rom=(-L "$QEMU_ROM"); fi
+timeout 150 qemu-system-mipsel "${rom[@]}" -M malta -cpu 24Kf -m 128 \
+    -kernel "kernel/boot/vmlinuz-$v" -initrd ram.gz \
+    -append 'console=ttyS0,115200 rdinit=/init panic=1 quiet' \
+    -nodefaults -display none -no-reboot -serial stdio \
+    -netdev user,id=wan,ipv6=off -device e1000,netdev=wan,romfile= | tee console
+python3 "$here/verify.py" console

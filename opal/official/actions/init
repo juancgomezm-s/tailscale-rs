@@ -1,0 +1,26 @@
+#!/bin/sh
+# Only the synthetic initramfs contains this sentinel.
+[ "$$" = 1 ] && [ -f /opal-control-test ] || exit 2
+export PATH=/bin LC_ALL=C
+mount -t proc proc /proc
+mount -t sysfs sys /sys
+mount -t devtmpfs devtmpfs /dev
+exec >/dev/console 2>&1
+trap 'echo "GUEST_RC=$?"; echo b > /proc/sysrq-trigger' EXIT
+set -eu
+awk '/^MemTotal:/ { print "RAM_KiB=" $2 }
+     /^SwapTotal:/ { print "SWAP_KiB=" $2 }' /proc/meminfo
+grep -q '^SwapTotal: *0 kB' /proc/meminfo
+[ ! -e /sys/block/sda ]
+insmod /e1000.ko
+ip link set lo up
+ip link set eth0 up
+ip addr add 10.0.2.15/24 dev eth0
+ip route add default via 10.0.2.2
+echo 'nameserver 10.0.2.3' >/etc/resolv.conf
+sleep 2
+rc=0
+# Linux wait4 reports the peak for the MIPS child, including short-lived allocations.
+/measure || rc=$?
+echo "DIAGNOSTIC_RC=$rc"
+exit "$rc"

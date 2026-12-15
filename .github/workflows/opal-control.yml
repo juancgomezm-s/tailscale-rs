@@ -1,0 +1,27 @@
+name: Opal 7.1 - Tailscale control
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/opal-control.yml
+      - opal/official/actions/**
+permissions:
+  contents: read
+jobs:
+  control:
+    if: github.repository == 'juancgomezm-s/tailscale-rs' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install cross-binutils and QEMU
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends binutils-mipsel-linux-gnu cpio qemu-system-mips python3-pip
+      - name: Check diagnostic log parser
+        run: python3 opal/official/actions/test_verify.py
+      - name: Build IPK and check DNS, HTTPS and Noise in 128 MiB MIPS VM
+        run: opal/official/actions/run
