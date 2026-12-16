@@ -4,6 +4,8 @@ Record breaking or significant changes here. All dates are UTC.
 
 ## Unreleased - December 2026
 
+- Opal 0.7.4 supports one Tailscale peer in split mode without a subnet router or an exit node.
+
 - Opal 0.7.2 adds split and full IPv4 routing with explicit home prefixes, guest isolation and separate routing guards.
 - Opal 0.7.2-2 recovers from unreachable DERP servers without terminating the gateway.
 - Opal fork adds a control-plane diagnostic and retries DNS on startup while keeping the forwarding guard active.

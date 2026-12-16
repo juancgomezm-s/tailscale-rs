@@ -75,6 +75,16 @@ impl Mode {
 
     fn allows(&self, peer: Ipv4Addr, route: IpNet) -> bool {
         let IpNet::V4(net) = route else { return false };
+        // In a single-device profile, filter both outbound routes and incoming sources.
+        if let Self::Private {
+            router,
+            networks,
+            exit: None,
+        } = self
+            && networks.is_empty()
+        {
+            return peer == *router && net == Ipv4Net::from(peer);
+        }
         if net == Ipv4Net::from(peer) {
             return true;
         }
@@ -103,6 +113,24 @@ pub(crate) fn allow(peer: Ipv4Addr, route: IpNet) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn single_device_is_exact() {
+        let chosen = peer_ip("100.64.0.1").unwrap();
+        let other = peer_ip("100.64.0.2").unwrap();
+        let mode = Mode::Private {
+            router: chosen,
+            networks: Vec::new(),
+            exit: None,
+        };
+        let host = "100.64.0.1/32".parse().unwrap();
+        assert!(mode.allows(chosen, host));
+        assert!(!mode.allows(other, host));
+        assert!(!mode.allows(other, "100.64.0.2/32".parse().unwrap()));
+        for route in ["0.0.0.0/0", "192.168.0.0/16", "100.64.0.0/10", "::/0"] {
+            assert!(!mode.allows(chosen, route.parse().unwrap()));
+        }
+    }
 
     #[test]
     fn explicit_routes_only() {

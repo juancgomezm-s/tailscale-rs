@@ -19,7 +19,7 @@ opal/gateway/test
 python3 opal/openwrt/package.py
 out=target/mipsel-unknown-linux-musl/opal
 mkdir -p "$work"/{src,m/{usr/{libexec,lib,sbin,share},dev,tmp,run,sys,proc,overlay}}
-cp "$out"/opal-rs_0.7.2-2_mips_siflower.ipk "$work/m/prod.ipk"
+cp "$out"/opal-rs_0.7.4-1_mips_siflower.ipk "$work/m/prod.ipk"
 # Compile the insecure key-fetch variant only in a disposable source tree.
 git ls-files -z | tar --null -T - -cf - | tar -C "$work/src" -xf -
 (
@@ -28,7 +28,7 @@ git ls-files -z | tar --null -T - -cf - | tar -C "$work/src" -xf -
     sed -i 's@--features opal-gateway @--features opal-gateway,ts_control/insecure-keyfetch @' opal/gateway/build
     opal/gateway/build
     python3 opal/openwrt/package.py --lab "$out/opal-gateway.static"
-    cp "$out"/opal-rs_0.7.2-lab2_mips_siflower.ipk "$work/m/lab.ipk"
+    cp "$out"/opal-rs_0.7.4-lab1_mips_siflower.ipk "$work/m/lab.ipk"
 )
 lab=$PWD/opal/openwrt/lab
 gw=$PWD/opal/gateway

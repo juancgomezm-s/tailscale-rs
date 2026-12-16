@@ -27,7 +27,7 @@ case "${1:-}" in
         ;;
     home|full|enable)
         case "$1" in
-            home) shift; [ "$#" -ge 2 ] || die "home ROUTER CIDR..."; set -- - - "$@" ;;
+            home) shift; [ "$#" -ge 1 ] || die "home PEER [CIDR...]"; set -- - - "$@" ;;
             full) shift; [ "$#" -ge 4 ] || die "full EXIT DNS ROUTER CIDR..." ;;
             enable) shift; [ "$#" = 2 ] || die "enable EXIT DNS" ;;
         esac
@@ -92,5 +92,5 @@ case "${1:-}" in
         cat "$run/auth-url"
         echo
         ;;
-    *) die "diagnose | check | home ROUTER CIDR... | full EXIT DNS ROUTER CIDR... | enable EXIT DNS | login | status | disable" ;;
+    *) die "diagnose | check | home PEER [CIDR...] | full EXIT DNS ROUTER CIDR... | enable EXIT DNS | login | status | disable" ;;
 esac

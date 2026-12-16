@@ -10,11 +10,11 @@ here = Path(__file__).resolve().parent
 root = here.parents[1]
 out = root / 'target/mipsel-unknown-linux-musl/opal'
 gateway = out / 'opal-gateway.static'
-version = '0.7.2-2'
-lab_markers = (b'control.opal.test:18080', b'10.77.0.1:18080', b'OPAL_LAB_', b'proxy.opal.test')
+version = '0.7.4-1'
+lab_markers = (b'--pilot', b'opal-vm-74', b'control.opal.test:18080', b'10.77.0.1:18080', b'OPAL_LAB_', b'proxy.opal.test')
 if len(sys.argv) == 3 and sys.argv[1] == '--lab':
     gateway = Path(sys.argv[2])
-    version = '0.7.2-lab2'
+    version = '0.7.4-lab1'
     if b'control.opal.test:18080' not in gateway.read_bytes():
         sys.exit('Expected the isolated Headscale client')
 elif len(sys.argv) != 1 or any(m in gateway.read_bytes() for m in lab_markers):

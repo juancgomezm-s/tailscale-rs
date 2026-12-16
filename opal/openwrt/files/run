@@ -10,7 +10,9 @@ rm -f "$run/dns-wait" "$run/address" "$run/auth-url"
 echo "$$" >"$run/pid"
 set -f
 read -r via dns peer networks <"$OPAL_STATE_DIR/active"
-if [ "$via" = - ]; then
+if [ "$via" = - ] && [ -z "$networks" ]; then
+    set -- --peer "$peer"
+elif [ "$via" = - ]; then
     set -- --home "$peer" $networks
 elif [ -n "$peer" ]; then
     set -- --full "$via" "$peer" $networks

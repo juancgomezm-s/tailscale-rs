@@ -60,12 +60,17 @@ async fn main() -> Result<(), Box<dyn Error>> {
         }
         [s] if s == "--exit" => Mode::Exit,
         [s, addr] if s == "--via" => Mode::Via(peer_ip(addr)?),
+        [s, peer] if s == "--peer" => Mode::Private {
+            router: peer_ip(peer)?,
+            networks: Vec::new(),
+            exit: None,
+        },
         [s, peer, routes @ ..] if s == "--home" => Mode::private(peer, routes, None)?,
         [s, exit, peer, routes @ ..] if s == "--full" => {
             Mode::private(peer, routes, Some(peer_ip(exit)?))?
         }
         _ => return Err(
-            "use --via EXIT | --home PEER CIDR... | --full EXIT PEER CIDR... | --exit | --diagnose"
+            "use --via EXIT | --peer PEER | --home PEER CIDR... | --full EXIT PEER CIDR... | --exit | --diagnose"
                 .into(),
         ),
     };

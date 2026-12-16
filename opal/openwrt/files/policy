@@ -35,12 +35,12 @@ acceleration() {
     rules=$(iptables -S)
     case "$rules" in *"-j FLOWOFFLOAD"*) fail "offload rule still active" ;; esac
 }
-# Configuration line: EXIT DNS [ROUTER CIDR...]. A pair of dashes means split routing.
+# Configuration line: EXIT DNS [PEER [CIDR...]]. A pair of dashes means split routing.
 validate() {
     via=$1 dns=$2
     shift 2
     if [ "$via" = - ]; then
-        [ "$dns" = - ] && [ "$#" -ge 2 ] || fail "missing home profile"
+        [ "$dns" = - ] && [ "$#" -ge 1 ] || fail "missing home profile"
     else
         valid_ip "$via" tail && valid_ip "$dns" dns || fail "invalid exit or DNS IPv4"
     fi
@@ -48,7 +48,11 @@ validate() {
     [ "$#" != 0 ] || return 0
     peer=$1
     shift
-    valid_ip "$peer" tail || fail "invalid subnet router"
+    valid_ip "$peer" tail || fail "invalid peer"
+    if [ "$#" = 0 ] && [ "$via" = - ]; then
+        destinations="$peer/32"
+        return 0
+    fi
     [ "$#" -ge 1 ] && [ "$#" -le 4 ] || fail "expected 1-4 home routes"
     for net; do
         case "$net" in ''|*[!0-9./]*) fail "invalid route" ;; esac

@@ -27,7 +27,7 @@ if [[ $# == 0 ]]; then
     opal/gateway/build
     opal/gateway/test
     python3 opal/openwrt/package.py
-    ipk=target/mipsel-unknown-linux-musl/opal/opal-rs_0.7.2-2_mips_siflower.ipk
+    ipk=target/mipsel-unknown-linux-musl/opal/opal-rs_0.7.4-1_mips_siflower.ipk
     echo '::endgroup::'
 elif [[ $# == 1 ]]; then
     ipk=$1

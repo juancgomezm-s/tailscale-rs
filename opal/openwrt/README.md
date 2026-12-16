@@ -1,18 +1,21 @@
-# Fase 7.2 · Opal GL-SFT1200 con GL.iNet 4.8.5
+# Fase 7.4 · Opal GL-SFT1200 con GL.iNet 4.8.5
 
-**Paquete piloto 0.7.2-2.** El cliente del Opal traduce el origen de las conexiones al entrar en el túnel. Desde Tailscale se ve la identidad del Opal. El NAS y la laptop personal conservan sus propios permisos y credenciales. Limita el acceso a la WiFi principal a equipos de confianza. No se ha probado el hardware físico ni se ha registrado el router en una cuenta personal.
+**Paquete piloto 0.7.4-1.** El cliente del Opal traduce el origen de las conexiones al entrar en el túnel. Desde Tailscale se ve la identidad del Opal. El NAS y la laptop personal conservan sus propios permisos y credenciales. Limita el acceso a la WiFi principal a equipos de confianza. No se ha probado el hardware físico ni se ha registrado el router en una cuenta personal.
 
 ## Modos de operación
 
 | Comando | Destinos domésticos desde br-lan | Internet IPv4 de ambos puentes | Si se detiene el túnel |
 |---|---|---|---|
+| `opalctl home PEER` | Solo la IPv4 Tailscale de un equipo | WAN de viaje y DNS habitual | Se bloquean los destinos privados. Internet sigue por la WAN |
 | `opalctl home ROUTER CIDR...` | Router de subred y redes autorizadas | WAN de viaje y DNS habitual | Los destinos privados quedan bloqueados. Internet sigue por la WAN |
 | `opalctl full EXIT DNS ROUTER CIDR...` | Los mismos destinos | Exit Node y DNS indicado | Se bloquea el reenvío a Internet y a casa |
 | `opalctl disable` | Sin rutas de este cliente | Política original de GL.iNet | Sin protección del paquete |
 
 El perfil inicial es Desactivado. Para cambiar entre modos activos se exige desactivar primero. **Durante ese intervalo se restablece la WAN normal.** Desconecta antes los clientes si necesitas evitar que salgan directamente. Detener el servicio con `/etc/init.d/opal-rs stop` conserva las protecciones del perfil. El comando anterior `opalctl enable EXIT DNS` sigue disponible para VPN completa sin subredes.
 
-En casa, autoriza un router de subred que anuncie los prefijos necesarios. El mismo dispositivo puede servir de Exit Node, o se pueden indicar dos IP de Tailscale diferentes. Para la red principal se admiten la IPv4 de Tailscale del router de subred y entre uno y cuatro prefijos RFC 1918 canónicos y disjuntos. Cada prefijo debe aparecer exactamente en la lista autorizada para ese router. Para limitar el acceso a dos equipos se pueden anunciar y aprobar dos rutas /32 en lugar de toda la LAN. La aprobación de rutas y los permisos de acceso son independientes. No se publica la LAN de viaje.
+Para llegar a un solo equipo que ya ejecuta Tailscale, basta con la dirección IPv4 de ese equipo en tu red de Tailscale y reglas de acceso que permitan el servicio. Este perfil limita el acceso a la IP seleccionada, no a un puerto específico. No necesita un NAS, un router de subred ni un Exit Node. El reenvío y la traducción de direcciones se aplican al tráfico de la red principal. Los invitados permanecen bloqueados para destinos privados.
+
+Para llegar a las direcciones privadas de una LAN, autoriza un router de subred que anuncie los prefijos necesarios. El mismo dispositivo puede servir de Exit Node, o se pueden indicar dos IP de Tailscale diferentes. Para la red principal se admiten la IPv4 de Tailscale del router de subred y entre uno y cuatro prefijos RFC 1918 canónicos y disjuntos. Cada prefijo debe aparecer exactamente en la lista autorizada para ese router. Para limitar el acceso a dos equipos se pueden anunciar y aprobar dos rutas /32 en lugar de toda la LAN. La aprobación de rutas y los permisos de acceso son independientes. No se publica la LAN de viaje.
 
 En ambos perfiles activos se bloquea el reenvío IPv6. Las direcciones privadas y 100.64.0.0/10 no seleccionadas quedan bloqueadas, incluso por la ruta de salida. Invitados en br-guest no pueden acceder a los destinos de casa. La protección cubre tráfico reenviado por el router, incluidos clientes WiFi asociados a esos puentes. No aísla equipos dentro del mismo puente ni cubre proxies locales, dispositivos en otras VLAN o tráfico originado por el propio Opal. Se usan IP explícitas. No hay MagicDNS ni descubrimiento de equipos por difusión.
 
@@ -36,7 +39,7 @@ df -k /usr
 grep -E 'MemAvailable|SwapTotal' /proc/meminfo
 cd /tmp
 sha256sum -c SHA256SUMS
-opkg install ./opal-rs_0.7.2-2_mips_siflower.ipk
+opkg install ./opal-rs_0.7.4-1_mips_siflower.ipk
 opalctl status
 opalctl diagnose
 ```
@@ -45,7 +48,15 @@ El diagnóstico no requiere un Exit Node. Si falla, mantener desactivado el paqu
 
 Desactivar manualmente la aceleración de red en GL.iNet y verificar que quedó desactivada. El ajuste se conserva al retirar el paquete. Sustituir todas las direcciones ilustrativas por las propias. Elegir una LAN doméstica que no coincida con las redes del Opal ni con la WAN de viaje. La activación rechaza conflictos detectables en la tabla principal.
 
-Ejemplo de Solo casa con dos destinos publicados por el NAS.
+Ejemplo de Solo casa con un solo equipo que ya tiene Tailscale. Sustituir la IP de ejemplo por la dirección de ese equipo. No añadir `/32` al comando. Comprobar los permisos del servicio de destino y que la política del equipo de trabajo permita este uso.
+
+```sh
+opalctl check
+opalctl home 100.64.0.9
+opalctl status
+```
+
+Ejemplo independiente de Solo casa con dos destinos publicados por el NAS.
 
 ```sh
 opalctl check
@@ -75,6 +86,10 @@ opkg remove opal-rs
 ```
 
 Así se quitan el arranque, la inclusión propia de fw3, las cadenas, las rutas y los selectores. La desactivación se puede repetir. El archivo de identidad se conserva para no perder el registro. Si se retira el dispositivo definitivamente, revocar su identidad en la administración de la red y eliminar la clave local de forma consciente.
+
+## Registro de la fase 7.3
+
+La [prueba de autorización temporal](https://github.com/juancgomezm-s/tailscale-rs/actions/runs/49809500190) completó el registro interactivo oficial y verificó la IP del nodo en una VM MIPS de 128 MiB. El máximo de las 40 muestras en reposo fue de 7568 KiB y el pico de 8276 KiB, con cero swap. Se usó una variante temporal del gateway sin reenvío. El resultado corresponde al registro. Las mediciones de tráfico anteriores usaron un laboratorio separado.
 
 ## Resultados de la fase 7.2 en VM
 
