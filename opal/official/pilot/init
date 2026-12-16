@@ -28,7 +28,7 @@ pid=$!
 step=0
 uptime=0
 sent=0
-while [ "$step" -lt 720 ]; do
+while [ "$step" -lt 1500 ] || [ "$uptime" -gt 0 ]; do
     kill -0 "$pid" 2>/dev/null || exit 4
     step=$((step+1))
     if [ "$sent" = 0 ] && [ -s /var/run/opal-rs/auth-url ]; then
@@ -47,6 +47,9 @@ while [ "$step" -lt 720 ]; do
         [ "$(grep -c '^SELF_OK$' /tmp/status)" -ge 2 ] || exit 6
         ip addr show dev opal0 | grep -q 'inet 100[.]' || exit 7
         grep -q '^0$' /proc/sys/net/ipv4/ip_forward || exit 8
+        if [ -s /tmp/pilot-flags ]; then
+            echo "ROUTE_FLAGS $(cat /tmp/pilot-flags)"
+        fi
         echo STABLE
         kill "$pid"
         wait "$pid" 2>/dev/null || :

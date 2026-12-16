@@ -1,8 +1,10 @@
 # Opal 7.3 · Alta temporal en Tailscale
 
-Esta prueba arranca una VM MIPS de 128 MiB en GitHub Actions, con red de usuario de QEMU, sin disco, USB ni swap. Requiere aprobación interactiva. El invitado solicita el nombre `opal-vm` y el indicador de nodo efímero. Comprueba el estado final en la consola de dispositivos. Si el nodo sigue registrado después de la prueba, se puede retirar desde allí.
+Esta prueba arranca una VM MIPS de 128 MiB en GitHub Actions, con red de usuario de QEMU, sin disco, USB ni swap. Requiere aprobación interactiva. El invitado solicita el nombre `opal-vm-73` y el indicador de nodo efímero. Comprueba el estado final en la consola de dispositivos. Si el nodo sigue registrado después de la prueba, se puede retirar desde allí.
 
 La prueba usa una compilación temporal del gateway. El IPK de distribución se conserva sin cambios. La VM mantiene la identidad en RAM, deshabilita el reenvío, no anuncia rutas, no instala una salida por otro equipo ni prueba direcciones de la LAN. El piloto comprueba el intercambio con el servicio oficial, la aprobación, la IPv4 asignada, el mapa del nodo y su estabilidad. Validar la conectividad con destinos personales requiere una prueba adicional con los destinos identificados.
+
+El invitado espera hasta unos 25 minutos para iniciar la medición. El enlace tiene su propia vigencia. La prueba concede al nodo otros 50 segundos para verificar su estabilidad aun si se aprueba al final de la espera. El registro público muestra únicamente el resultado y cifras de memoria. Dos indicadores privados y cifrados informan si el mapa final ofreció alguna ruta IPv4 RFC 1918 o una salida IPv4. La presencia de una ruta no demuestra conectividad con un servicio de casa.
 
 ## Ejecución privada
 

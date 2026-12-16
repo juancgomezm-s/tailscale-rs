@@ -61,6 +61,7 @@ def monitor(lines, root, dst, session):
     pending = False
     stage = "boot"
     reported = False
+    state = "incomplete"
     for raw in lines:
         line = raw.decode("ascii", "ignore").strip()
         if diag and line == diag[0]:
@@ -89,10 +90,22 @@ def monitor(lines, root, dst, session):
             if phase > 10:
                 data["idle"] = max(data["idle"], rss)
                 data["samples"] += 1
+        elif re.fullmatch("ROUTE_FLAGS [01] [01]", line) and data["address"]:
+            data["private_route"] = line.split()[1] == "1"
+            data["exit_route"] = line.split()[2] == "1"
         elif line == "STABLE":
             data["stable"] = True
         elif line.startswith("PILOT_RC="):
             reported = line == "PILOT_RC=0"
+            state = {
+                "PILOT_RC=0": "completed",
+                "PILOT_RC=4": "process_exited",
+                "PILOT_RC=5": "invalid_transition",
+                "PILOT_RC=6": "map_unstable",
+                "PILOT_RC=7": "tun_unavailable",
+                "PILOT_RC=8": "forwarding_enabled",
+                "PILOT_RC=9": "approval_timeout",
+            }.get(line, "guest_failed")
             break
         else:
             continue
@@ -100,7 +113,13 @@ def monitor(lines, root, dst, session):
             store(root / "stage", stage.encode())
     ok = bool(reported and data["stable"] and data["address"] and data["samples"] >= 30
               and 0 < data["idle"] <= 8192 and data["swap"] == 0)
+    if reported and not ok:
+        state = "verification_failed"
+    data["state"] = state
     data["pass"] = ok
+    # An allowlist keeps all device and network information out of the logs.
+    summary = {"state": state, **{k: data[k] for k in ("idle", "peak", "samples", "swap")}}
+    store(root / "summary", json.dumps(summary).encode())
     store(root / "result.enc", seal(dst, session + b"/result", json.dumps(data).encode()))
     return ok
 
@@ -108,7 +127,7 @@ def monitor(lines, root, dst, session):
 def run():
     dst = recipient()
     session = (os.environ["GITHUB_SHA"] + "/" + os.environ["GITHUB_RUN_ID"]).encode()
-    cmd = ["timeout", "-k", "8", "980", "qemu-system-mipsel", "-M", "malta", "-cpu", "24Kf",
+    cmd = ["timeout", "-k", "8", "1790", "qemu-system-mipsel", "-M", "malta", "-cpu", "24Kf",
            "-m", "128", "-kernel", str(ROOT / "kernel"), "-initrd", str(ROOT / "initrd"),
            "-append", "console=ttyS0,115200 rdinit=/init panic=1 quiet", "-nodefaults",
            "-display", "none", "-no-reboot", "-serial", "stdio", "-monitor", "none",
@@ -151,7 +170,10 @@ if __name__ == "__main__":
             sys.exit(1)
         print("Validated official control and sealed an interactive approval request.")
     elif sys.argv[1] == "wait":
-        if not wait_for("done", 990) or (ROOT / "done").read_bytes() != b"ok":
+        done = wait_for("done", 1800)
+        if (ROOT / "summary").exists():
+            print("MIPS KiB", (ROOT / "summary").read_text())
+        if not done or (ROOT / "done").read_bytes() != b"ok":
             sys.exit(1)
         print("Verified MIPS registration, self address, stability and memory bounds.")
     else:

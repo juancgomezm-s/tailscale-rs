@@ -48,6 +48,20 @@ class TestPilot(unittest.TestCase):
         self.assertFalse(self.check(START + END[1:]))
         self.assertFalse(self.check(START + END[:3] + END[-2:]))
 
+    def test_timeout(self):
+        self.assertFalse(self.check(START + ["PILOT_RC=9"]))
+        self.assertEqual(json.loads((self.root / "summary").read_bytes())["state"], "approval_timeout")
+
+    def test_private_metadata(self):
+        self.assertTrue(self.check(START + END[:-2] + ["ROUTE_FLAGS 1 0"] + END[-2:]))
+        metrics = json.loads((self.root / "summary").read_bytes())
+        self.assertEqual(set(metrics), {"state", "idle", "peak", "samples", "swap"})
+        self.assertEqual(metrics["state"], "completed")
+        self.assertEqual(metrics["samples"], 40)
+        report = json.loads(unseal(self.key, b"run/result", (self.root / "result.enc").read_bytes()))
+        self.assertTrue(report["private_route"])
+        self.assertFalse(report["exit_route"])
+
     def test_budget(self):
         for v in ("MEM 12 6740 26000 0", "MEM 12 6740 6900 1"):
             with self.assertRaises(ValueError):
