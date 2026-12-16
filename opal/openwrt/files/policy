@@ -1,11 +1,11 @@
 #!/bin/sh
-# Owned routing table, two bridge selectors and dedicated fw3 hooks.
-set -eu
+# Dedicated br-lan and br-guest tables, plus fw3 hooks.
+set -efu
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 umask 077
 state=/etc/opal-rs
 run=/var/run/opal-rs
-table=5214
+protected='10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10'
 fail() { echo "opal-rs: $*" >&2; exit 1; }
 valid_ip() {
     case "$1" in ""|*[!0-9.]*) return 1 ;; esac
@@ -13,7 +13,7 @@ valid_ip() {
       NF!=4 {exit 1}
       {for(i=1;i<=4;i++) if($i!~/^(0|[1-9][0-9]?[0-9]?)$/ || $i>255) exit 1
        if(role=="tail") exit !($1==100 && $2>=64 && $2<128)
-       exit ($1==0 || $1==127 || $1>=224 || ($1==100 && $2>=64 && $2<128) || ($1==169 && $2==254))}'
+       exit ($1==0 || $1==127 || $1>=224 || ($1==100 && $2>=64 && $2<128) || $1==10 || ($1==172 && $2>=16 && $2<32) || ($1==192 && $2==168) || ($1==169 && $2==254))}'
 }
 platform() {
     model=$(uci -q get board_special.hardware.model || :)
@@ -35,12 +35,67 @@ acceleration() {
     rules=$(iptables -S)
     case "$rules" in *"-j FLOWOFFLOAD"*) fail "offload rule still active" ;; esac
 }
-# Guard survives the disappearance of opal0 and fw3 chain rebuilds.
+# Configuration line: EXIT DNS [ROUTER CIDR...]. A pair of dashes means split routing.
+validate() {
+    via=$1 dns=$2
+    shift 2
+    if [ "$via" = - ]; then
+        [ "$dns" = - ] && [ "$#" -ge 2 ] || fail "missing home profile"
+    else
+        valid_ip "$via" tail && valid_ip "$dns" dns || fail "invalid exit or DNS IPv4"
+    fi
+    peer= networks= destinations=
+    [ "$#" != 0 ] || return 0
+    peer=$1
+    shift
+    valid_ip "$peer" tail || fail "invalid subnet router"
+    [ "$#" -ge 1 ] && [ "$#" -le 4 ] || fail "expected 1-4 home routes"
+    for net; do
+        case "$net" in ''|*[!0-9./]*) fail "invalid route" ;; esac
+    done
+    networks=$*
+    destinations="$peer/32 $networks"
+    # Validate canonical private prefixes, rejecting collisions with connected networks.
+    live=$(ip -4 route show table main)
+    printf '%s\n' "$live" | awk -v list="$networks" '
+        function cidr(s,   a,b,i,n) {
+            if (split(s,a,"/")!=2 || a[2]!~/^([1-9]|[12][0-9]|3[0-2])$/ || split(a[1],b,"[.]")!=4) return 0
+            n=0
+            for(i=1;i<=4;i++) {
+                if(b[i]!~/^(0|[1-9][0-9]?[0-9]?)$/ || b[i]>255) return 0
+                n=n*256+b[i]
+            }
+            len=2^(32-a[2]); lo=n; hi=n+len-1
+            private_net=(b[1]==10 && a[2]>=8) || (b[1]==172 && b[2]>=16 && b[2]<32 && a[2]>=12) || (b[1]==192 && b[2]==168 && a[2]>=16)
+            return (n%len)==0
+        }
+        BEGIN {
+            count=split(list,nets," ")
+            for(i=1;i<=count;i++) {
+                if(!cidr(nets[i]) || !private_net) exit 1
+                for(j=1;j<i;j++) if (lo<=end_ip[j] && start_ip[j]<=hi) exit 1
+                start_ip[i]=lo; end_ip[i]=hi
+            }
+        }
+        $1 ~ /^[0-9]+[.]/ && $0 !~ / dev opal0 / {
+            if(cidr(index($1,"/") ? $1 : $1 "/32"))
+                for(i=1;i<=count;i++) if(lo<=end_ip[i] && start_ip[i]<=hi) exit 1
+        }' || fail "invalid or overlapping home route"
+}
+# Separate guest table keeps private destinations unreachable even during fw3 reloads.
 routes() {
     for family in -4 -6; do
-        ip "$family" route replace unreachable default table "$table" metric 32760
         pref=2
         for dev in br-lan br-guest; do
+            table=$((5212+pref))
+            if [ "$family" = -6 ] || [ "$via" != - ]; then
+                ip "$family" route replace unreachable default table "$table" metric 32760
+            fi
+            if [ "$family" = -4 ]; then
+                for net in $protected; do
+                    ip -4 route replace unreachable "$net" table "$table" metric 32760
+                done
+            fi
             if ! ip "$family" rule show | grep -Eq "^$pref:.*iif $dev .*lookup $table( |$)"; then
                 ip "$family" rule add pref "$pref" iif "$dev" table "$table"
             fi
@@ -79,13 +134,24 @@ firewall() {
             echo ':OPAL_FWD - [0:0]'
             echo ':OPAL_IN - [0:0]'
             for dev in br-lan br-guest; do
-                for transport in udp tcp; do
-                    echo "-A OPAL_IN -i $dev -p $transport --dport 53 -j DROP"
-                done
+                if [ "$via" != - ]; then
+                    for transport in udp tcp; do
+                        echo "-A OPAL_IN -i $dev -p $transport --dport 53 -j DROP"
+                    done
+                fi
                 if [ "$proto" = iptables-restore ]; then
-                    echo "-A OPAL_FWD -i $dev -d 100.64.0.0/10 -j DROP"
-                    echo "-A OPAL_FWD -i $dev -o opal0 -j ACCEPT"
+                    if [ "$dev" = br-lan ]; then
+                        for net in $destinations; do
+                            echo "-A OPAL_FWD -i br-lan -d $net -o opal0 -j ACCEPT"
+                        done
+                    fi
+                    for net in $protected; do
+                        echo "-A OPAL_FWD -i $dev -d $net -j DROP"
+                    done
                     echo "-A OPAL_FWD -i opal0 -o $dev -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT"
+                    # Public IPv4 goes through the existing fw3 policy in home mode.
+                    [ "$via" != - ] || continue
+                    echo "-A OPAL_FWD -i $dev -o opal0 -j ACCEPT"
                 fi
                 echo "-A OPAL_FWD -i $dev -j DROP"
             done
@@ -95,7 +161,8 @@ firewall() {
             echo COMMIT
         } | "$proto" -n
     done
-    iptables-restore -n <<RULES
+    {
+        cat <<RULES
 *mangle
 :OPAL_MSS - [0:0]
 -A OPAL_MSS -o opal0 -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --set-mss 1240
@@ -105,12 +172,16 @@ COMMIT
 :OPAL_NAT - [0:0]
 :OPAL_DNS - [0:0]
 -A OPAL_NAT -o opal0 -j MASQUERADE
--A OPAL_DNS -i br-lan -p tcp --dport 53 -j DNAT --to-destination $dns
--A OPAL_DNS -i br-lan -p udp --dport 53 -j DNAT --to-destination $dns
--A OPAL_DNS -i br-guest -p tcp --dport 53 -j DNAT --to-destination $dns
--A OPAL_DNS -i br-guest -p udp --dport 53 -j DNAT --to-destination $dns
-COMMIT
 RULES
+        if [ "$via" != - ]; then
+            for dev in br-lan br-guest; do
+                for transport in udp tcp; do
+                    echo "-A OPAL_DNS -i $dev -p $transport --dport 53 -j DNAT --to-destination $dns"
+                done
+            done
+        fi
+        echo COMMIT
+    } | iptables-restore -n
     hooks
 }
 action=${1:-}
@@ -126,8 +197,10 @@ case "$action" in
         ip link show br-lan >/dev/null || fail "missing br-lan"
         [ ! -e /sys/class/net/opal0 ] || fail "opal0 in use"
         for family in -4 -6; do
-            if ip "$family" rule show | grep -Eq '^[1-3]:|lookup 5214( |$)'; then fail "routing priority in use"; fi
-            [ -z "$(ip "$family" route show table "$table" 2>/dev/null || :)" ] || fail "table in use"
+            if ip "$family" rule show | grep -Eq '^[1-3]:|lookup 521[45]( |$)'; then fail "routing priority in use"; fi
+            for table in 5214 5215; do
+                [ -z "$(ip "$family" route show table "$table" 2>/dev/null || :)" ] || fail "table in use"
+            done
         done
         for tool in iptables-save ip6tables-save; do
             all=$("$tool")
@@ -136,22 +209,31 @@ case "$action" in
         echo 'Preflight OK'
         ;;
     validate)
-        valid_ip "${2:-}" tail && valid_ip "${3:-}" dns || fail "invalid exit or DNS IPv4"
+        shift
+        validate "$@"
         ;;
     guard|online)
         [ -f "$state/active" ] || exit 1
+        read -r via dns rest <"$state/active"
+        # Even if the new uplink overlaps a saved subnet, guard it before revalidation.
         routes
-        read -r via dns <"$state/active"
-        valid_ip "$via" tail && valid_ip "$dns" dns || fail "bad configuration"
+        validate "$via" "$dns" $rest
         firewall
         if [ "$action" = online ]; then
             platform
             acceleration
-            valid_ip "$2" tail && [ "$2" != "$via" ] || fail "invalid local IP"
+            valid_ip "$2" tail && [ "$2" != "$via" ] && [ "$2" != "$peer" ] || fail "invalid local IP"
             ip addr add "$2/32" dev opal0
             ip link set opal0 mtu 1280 txqueuelen 128 up
             echo 0 >/proc/sys/net/ipv4/conf/opal0/rp_filter
-            ip route replace default dev opal0 table "$table" metric 10
+            for net in $destinations; do
+                ip route replace "$net" dev opal0 table 5214 metric 10
+            done
+            if [ "$via" != - ]; then
+                for table in 5214 5215; do
+                    ip route replace default dev opal0 table "$table" metric 10
+                done
+            fi
             echo "$2" >"$run/address"
         fi
         ;;
@@ -161,10 +243,16 @@ case "$action" in
         for family in -4 -6; do
             pref=2
             for dev in br-lan br-guest; do
+                table=$((5212+pref))
                 while ip "$family" rule del pref "$pref" iif "$dev" table "$table" 2>/dev/null; do :; done
+                ip "$family" route del unreachable default table "$table" metric 32760 2>/dev/null || :
+                if [ "$family" = -4 ]; then
+                    for net in $protected; do
+                        ip -4 route del unreachable "$net" table "$table" metric 32760 2>/dev/null || :
+                    done
+                fi
                 pref=3
             done
-            ip "$family" route del unreachable default table "$table" metric 32760 2>/dev/null || :
         done
         ;;
     *) exit 2 ;;

@@ -2,7 +2,7 @@
 use std::{env, error::Error, os::unix::fs::PermissionsExt, time::Duration};
 
 use tailscale::{AuthState, Config, Device};
-use ts_runtime::gateway::{MODE, Mode};
+use ts_runtime::gateway::{MODE, Mode, peer_ip};
 
 async fn resolves(url: &url::Url) -> bool {
     let Some(host) = url.host_str() else {
@@ -59,15 +59,17 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 .map_err(|_| "CONTROL_TIMEOUT")?;
         }
         [s] if s == "--exit" => Mode::Exit,
-        [s, addr] if s == "--via" => {
-            let ip: std::net::Ipv4Addr = addr.parse()?;
-            if !(0x64400000..=0x647fffff).contains(&u32::from(ip)) {
-                return Err("invalid exit IP".into());
-            }
-            Mode::Via(ip)
+        [s, addr] if s == "--via" => Mode::Via(peer_ip(addr)?),
+        [s, peer, routes @ ..] if s == "--home" => Mode::private(peer, routes, None)?,
+        [s, exit, peer, routes @ ..] if s == "--full" => {
+            Mode::private(peer, routes, Some(peer_ip(exit)?))?
         }
-        _ => return Err("use --via 100.x.y.z or --exit or --diagnose".into()),
+        _ => return Err(
+            "use --via EXIT | --home PEER CIDR... | --full EXIT PEER CIDR... | --exit | --diagnose"
+                .into(),
+        ),
     };
+    let provider = mode == Mode::Exit;
     MODE.set(mode).unwrap();
     let dir =
         std::path::PathBuf::from(env::var_os("OPAL_STATE_DIR").ok_or("missing OPAL_STATE_DIR")?);
@@ -76,15 +78,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
         return Err("private state directory required".into());
     }
     let mut cfg = Config::default_with_key_file(dir.join("keys.json")).await?;
-    cfg.requested_hostname = Some(
-        if mode == Mode::Exit {
-            "opal-exit"
-        } else {
-            "opal-router"
-        }
-        .into(),
-    );
-    let managed = env::var_os("OPAL_MANAGED").is_some() && matches!(mode, Mode::Via(_));
+    cfg.requested_hostname = Some(if provider { "opal-exit" } else { "opal-router" }.into());
+    let managed = env::var_os("OPAL_MANAGED").is_some() && !provider;
     if managed {
         wait_for_dns(&cfg.control_server_url).await?;
     }

@@ -24,16 +24,27 @@ pair(){
 }
 pair link0 inner 10.78.0
 pair external out0 203.0.113
+# Simulated LAN destinations live behind two interfaces of the official client.
+pair home1 lan1 192.168.51
+pair home2 lan2 172.21.4
+ip addr add 192.168.51.10/24 dev home1
+ip addr add 192.168.51.20/24 dev home1
+ip addr add 172.21.4.20/24 dev home2
+ip addr add 198.18.0.11/32 dev lo
 /bin/ip -n exit route add default via 203.0.113.1
 /bin/ip -n exit route add 10.77.0.0/24 via 10.78.0.1
 ex(){ /bin/ip netns exec exit "$@"; }
 echo 1 >/proc/sys/net/ipv4/ip_forward
-ex nft -f /exit.nft
+ex nft -f /home.nft
 ex sh -c 'echo 1 >/proc/sys/net/ipv4/ip_forward'
 echo '127.0.0.1 localhost' >/etc/hosts
 cd /tmp/lab
 check tcp serve 0 &
 check udp serve 0 &
+for dst in 192.168.51.10 192.168.51.20 172.21.4.20 198.18.0.11; do
+    check tcp serve 0 "$dst" &
+    check udp serve 0 "$dst" &
+done
 # Keep normal TCP workers. Debug mode can leave UDP waiting for a lost TCP close.
 dnsmasq -k --user=nobody --group=nogroup -C /dev/null --log-facility=- --log-queries --no-hosts --no-resolv \
  --listen-address=198.18.0.10 --bind-interfaces --local=/opal.test/ \
@@ -42,14 +53,21 @@ export GOMAXPROCS=2
 ./headscale serve >hs 2>&1 &
 for i in $(seq 1 80); do [ -S headscale.sock ] && break; sleep .25; done
 ./headscale users create opal
-mkdir -m700 /peer-state
-export OPAL_STATE_DIR=/peer-state
-ex tun /peer --exit >peer.log 2>&1 &
-for i in $(seq 1 120); do [ -s /peer-state/auth ] && break; sleep .25; done
-./headscale auth register --auth-id "$(cat /peer-state/auth)" --user opal
-sleep 4
-ex /up 100.64.0.1 exit
-./headscale nodes approve-routes --identifier 1 --routes '0.0.0.0/0,::/0'
+# Only this isolated control server issues a one-use key. Never log the key.
+umask 077
+./headscale preauthkeys create -u 1 >onetime
+ex tailscaled --tun=opal0 --socket=/tmp/ts.sock --state=/tmp/state --no-logs-no-support >ts.log 2>&1 &
+for i in $(seq 1 100); do [ -S /tmp/ts.sock ] && break; sleep .25; done
+subnets=192.168.51.0/24,172.21.4.0/24
+ex tailscale --socket=/tmp/ts.sock up --timeout=45s --login-server=http://10.77.0.1:18080 \
+ --hostname=home --auth-key=file:/tmp/lab/onetime --accept-dns=false --netfilter-mode=off \
+ --advertise-exit-node --advertise-routes="$subnets" >up.log 2>&1 || { echo PEER_LOGIN_FAILED; exit 1; }
+ex tailscale version
+ex tailscale --socket=/tmp/ts.sock ip -4 | grep '^100.64.0.1$'
+ex check tcp serve 0 100.64.0.1 &
+ex check udp serve 0 100.64.0.1 &
+approve() { ./headscale nodes approve-routes --identifier 1 --routes "$1"; }
+approve "0.0.0.0/0,::/0,$subnets"
 echo PEER_READY
 nc -l -p 9191 >auth
 ./headscale auth register --auth-id "$(cat auth)" --user opal
@@ -64,10 +82,20 @@ table inet observer {
   iifname "eth0" udp dport 53 counter
   iifname "eth0" tcp dport 53 counter
   iifname "eth0" ip daddr 198.18.0.10 counter
+  iifname "eth0" ip daddr 192.168.51.0/24 counter
+  iifname "eth0" ip daddr 172.21.4.0/24 counter
+  iifname "eth0" ip daddr 100.64.0.0/10 counter
+  iifname "eth0" ip daddr 198.18.0.11 counter
  }
 }
 RULES
 echo OBSERVING
+nc -l -p 9194 >/dev/null
+approve '0.0.0.0/0,::/0,172.21.4.0/24'
+echo WITHDRAWN
+nc -l -p 9195 >/dev/null
+approve "0.0.0.0/0,::/0,$subnets"
+echo RESTORED
 nc -l -p 9193 >/dev/null
 nft list table inet observer
 ex nft list ruleset

@@ -1,0 +1,20 @@
+table inet home {
+ chain input {
+  type filter hook input priority -50; policy accept;
+  iifname "opal0" ip saddr 100.64.0.2 ip daddr 100.64.0.1 counter accept
+  iifname "opal0" counter drop
+ }
+ chain forward {
+  type filter hook forward priority -50; policy drop;
+  iifname "opal0" ip saddr 100.64.0.2 oifname "out0" counter accept
+  iifname "opal0" ip saddr 100.64.0.2 oifname "lan1" counter accept
+  iifname "opal0" ip saddr 100.64.0.2 oifname "lan2" counter accept
+  oifname "opal0" ct state established,related counter accept
+ }
+ chain post {
+  type nat hook postrouting priority srcnat; policy accept;
+  oifname "out0" ip saddr 100.64.0.2 counter masquerade
+  oifname "lan1" ip saddr 100.64.0.2 counter masquerade
+  oifname "lan2" ip saddr 100.64.0.2 counter masquerade
+ }
+}

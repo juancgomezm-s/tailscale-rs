@@ -29,7 +29,7 @@ a,b = socket.socketpair()
 with a,b:
     peer = start(x,a,"01",label+".x")
     try:
-        for _ in range(120):
+        for _ in range(210):
             if b"PEER_READY" in Path(label+".x").read_bytes():
                 break
             if peer.poll() is not None:
@@ -39,7 +39,7 @@ with a,b:
             raise RuntimeError("peer timeout")
         router = start(m,b,"02",label+".m")
         try:
-            router.wait(timeout=420)
+            router.wait(timeout=540)
         finally:
             if router.poll() is None:
                 router.kill()

@@ -62,3 +62,5 @@ La [fase 5](openwrt/README.md) empaqueta el cliente IPv4 para GL.iNet 4.8.5 con 
 La [fase 6](official/README.md) añade `opalctl diagnose`, recuperación tras fallos de DNS y pruebas de resolución TCP y UDP. La autenticación oficial sigue pendiente.
 
 La [fase 7.1](official/actions/README.md) comprueba el canal de control de Tailscale desde una VM MIPS en GitHub Actions antes del registro.
+
+La [fase 7.2](openwrt/README.md) permite elegir Solo casa, VPN completa o Desactivado. Las rutas privadas se limitan al router de subred y a los prefijos aprobados. Las pruebas de carga usan un cliente oficial de Tailscale con un control Headscale aislado.

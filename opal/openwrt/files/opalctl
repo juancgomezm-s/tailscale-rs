@@ -25,17 +25,21 @@ case "${1:-}" in
     check)
         "$policy" check
         ;;
-    enable)
-        [ "$#" = 3 ] || die "enable EXIT_IPV4 DNS_IPV4"
+    home|full|enable)
+        case "$1" in
+            home) shift; [ "$#" -ge 2 ] || die "home ROUTER CIDR..."; set -- - - "$@" ;;
+            full) shift; [ "$#" -ge 4 ] || die "full EXIT DNS ROUTER CIDR..." ;;
+            enable) shift; [ "$#" = 2 ] || die "enable EXIT DNS" ;;
+        esac
         lock_ctl
         [ ! -f "$state/active" ] && [ ! -f "$state/removing" ] || die "disable first"
-        "$policy" validate "$2" "$3"
+        "$policy" validate "$@"
         "$policy" check
         clean_uci
         if uci -q get firewall.opal_rs >/dev/null; then die "include name in use"; fi
         mkdir -p "$state"
         chmod 700 "$state"
-        echo "$2 $3" >"$state/pending"
+        printf '%s\n' "$*" >"$state/pending"
         mv "$state/pending" "$state/active"
         # Once armed, any error requires explicit disable. No fallback to WAN.
         "$policy" guard
@@ -71,8 +75,10 @@ case "${1:-}" in
             if [ -f "$state/removing" ]; then die "incomplete cleanup, repeat disable"; fi
             echo "DISABLED"
         elif [ -f "$run/address" ] && [ -e /sys/class/net/opal0 ] &&
-             ip route show table 5214 | grep -q 'default dev opal0'; then
-            echo "TUN $(cat "$run/address")"
+             ip route show table 5214 | grep -q 'dev opal0'; then
+            read -r via dns peer networks <"$state/active"
+            if [ "$via" = - ]; then mode=HOME; else mode=FULL; fi
+            echo "TUN $(cat "$run/address") $mode"
         elif [ -f "$run/dns-wait" ]; then
             echo DNS_WAIT
         elif [ -s "$run/auth-url" ]; then
@@ -86,5 +92,5 @@ case "${1:-}" in
         cat "$run/auth-url"
         echo
         ;;
-    *) die "diagnose | check | enable EXIT_IPV4 DNS_IPV4 | login | status | disable" ;;
+    *) die "diagnose | check | home ROUTER CIDR... | full EXIT DNS ROUTER CIDR... | enable EXIT DNS | login | status | disable" ;;
 esac

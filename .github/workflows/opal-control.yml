@@ -1,4 +1,4 @@
-name: Opal 7.1 - Tailscale control
+name: Opal 7.2 - Tailscale control
 on:
   workflow_dispatch:
   push:
@@ -20,7 +20,7 @@ jobs:
       - name: Install cross-binutils and QEMU
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends binutils-mipsel-linux-gnu cpio qemu-system-mips python3-pip
+          sudo apt-get install -y --no-install-recommends binutils-mipsel-linux-gnu cpio qemu-system-mips qemu-user python3-pip
       - name: Check diagnostic log parser
         run: python3 opal/official/actions/test_verify.py
       - name: Build IPK and check DNS, HTTPS and Noise in 128 MiB MIPS VM
@@ -28,7 +28,7 @@ jobs:
       - name: Keep only the verified package, checksums and measurements
         run: |
           mkdir -p "$RUNNER_TEMP/opal-verified"
-          cp target/mipsel-unknown-linux-musl/opal/opal-rs_0.6.0-1_mips_siflower.ipk "$RUNNER_TEMP/opal-verified/"
+          cp target/mipsel-unknown-linux-musl/opal/opal-rs_0.7.2-1_mips_siflower.ipk "$RUNNER_TEMP/opal-verified/"
           cp target/opal-control.txt "$RUNNER_TEMP/opal-verified/Resultados.txt"
           cp opal/official/actions/LEEME.md "$RUNNER_TEMP/opal-verified/"
           cd "$RUNNER_TEMP/opal-verified"
@@ -37,7 +37,7 @@ jobs:
       - name: Upload the tested IPK
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: Opal-MIPS-F7.1
+          name: Opal-MIPS-F7.2
           path: ${{ runner.temp }}/opal-verified/
           if-no-files-found: error
           retention-days: 14

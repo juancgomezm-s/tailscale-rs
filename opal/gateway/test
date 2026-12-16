@@ -23,10 +23,14 @@ reject(){
 }
 for ip in 100.63.255.255 100.128.0.0 192.168.8.1; do reject 'invalid exit IP' --via "$ip"; done
 reject 'use --via' --exit --via 100.64.0.1
+reject "invalid home route" --home 100.64.0.1 192.168.0.1/24
+reject "invalid home route" --full 100.64.0.1 100.64.0.2 0.0.0.0/0
+reject "invalid home route" --home 100.64.0.1 10.1.0.0/16 10.1.2.0/24
+reject "expected one to four" --home 100.64.0.1
 chmod 755 "$state"
 reject 'private state directory' --via 100.64.0.1
 chmod 700 "$state"
 printf 'corrupt' >"$state/keys.json"
 chmod 600 "$state/keys.json"
 reject 'KeyFileRead' --exit
-echo "PASS production ELF and 6 negative cases"
+echo "PASS production ELF and 10 negative cases"

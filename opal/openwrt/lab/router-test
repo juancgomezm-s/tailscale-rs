@@ -35,6 +35,16 @@ for ns in lan guest; do
  ip -n "$ns" addr add "192.168.$num.2/24" dev client
  ip -n "$ns" route add default via "192.168.$num.1"
 done
+# A second client on the trusted bridge, alongside the guest namespace.
+ip netns add phone
+ip link add mobile type veth peer name cell
+ip link set cell netns phone
+ip link set mobile master br-lan
+ip link set mobile up
+ip -n phone link set lo up
+ip -n phone link set cell up
+ip -n phone addr add 192.168.8.3/24 dev cell
+ip -n phone route add default via 192.168.8.1
 echo 'nameserver 127.0.0.1' >/tmp/resolv.conf
 resolver(){
  dnsmasq -C /dev/null --no-hosts --no-resolv --listen-address=127.0.0.1 --bind-interfaces \
@@ -62,7 +72,13 @@ if opalctl enable 192.168.1.1 198.18.0.10; then exit 11; fi
 ip rule add pref 2 lookup main
 if opalctl enable 100.64.0.1 198.18.0.10; then exit 12; fi
 ip rule del pref 2 lookup main
-opalctl enable 100.64.0.1 198.18.0.10
+for bad in 192.168.8.0/24 192.168.9.0/24 10.77.0.0/24 192.168.51.1/24 0.0.0.0/0 100.64.0.0/10 8.8.8.8/32 172.15.0.0/16 10.0.0.0/7; do
+ if opalctl home 100.64.0.1 "$bad"; then exit 26; fi
+done
+if opalctl home 100.64.0.1 192.168.51.0/24 192.168.51.20/32; then exit 27; fi
+[ "$(opalctl status)" = DISABLED ]
+echo NEGATIVE_OK
+opalctl full 100.64.0.1 198.18.0.10 100.64.0.1 192.168.51.0/24 172.21.4.0/24
 echo ENABLED
 /etc/init.d/opal-rs enabled
 ip rule list
@@ -93,7 +109,7 @@ id=$(opalctl login)
 echo "${id##*/}" | nc 10.77.0.1 9191
 ready(){
  for n in $(seq 1 65); do
-    if [ -s "$run/address" ] && ip route show table 5214 | grep -q 'default dev opal0'; then
+    if [ -s "$run/address" ] && ip route show table 5214 | grep -q '192.168.51.0/24 dev opal0'; then
         opalctl status
         return
     fi
@@ -113,6 +129,64 @@ warm(){
 }
 warm
 echo WARM
+blocked(){
+ if ip netns exec "$1" ping -c1 -W1 "$2" >/dev/null 2>&1; then echo "LEAK $1 $2"; exit 28; fi
+}
+probe(){
+ for n in $(seq 1 30); do
+    if ip netns exec "$1" ping -c1 -W1 "$2" >/dev/null 2>&1; then return; fi
+    sleep 1
+ done
+ echo "NO_ROUTE $1 $2"
+ return 1
+}
+private_access(){
+    probe lan 192.168.51.10
+    for ns in lan phone; do
+        for proto in tcp udp; do
+            ip netns exec "$ns" /check "$proto" 100.64.0.2 1 100.64.0.1
+            ip netns exec "$ns" /check "$proto" 192.168.51.2 1 192.168.51.10
+            ip netns exec "$ns" /check "$proto" 192.168.51.2 1 192.168.51.20
+            ip netns exec "$ns" /check "$proto" 172.21.4.2 1 172.21.4.20
+        done
+    done
+    for dst in 100.64.0.1 192.168.51.10 192.168.51.20 172.21.4.20; do
+        if ip route get "$dst" from 192.168.9.2 iif br-guest; then exit 29; fi
+        blocked guest "$dst"
+    done
+    for dst in 100.64.0.23 192.168.55.10; do
+        if ip route get "$dst" from 192.168.8.2 iif br-lan; then exit 30; fi
+    done
+    echo "PRIVATE_OK $1"
+}
+load_private(){
+    jobs=""
+    for i in 1 2 3 4 5; do
+        for proto in tcp udp; do
+            ip netns exec lan /check "$proto" 192.168.51.2 32 192.168.51.20 &
+            jobs="$jobs $!"
+            ip netns exec phone /check "$proto" 172.21.4.2 32 172.21.4.20 &
+            jobs="$jobs $!"
+        done
+    done
+    sample "${1}_load"
+    for job in $jobs; do wait "$job"; done
+    sample "${1}_load"
+    echo "LOAD_OK $1"
+}
+private_access full
+echo revoke | nc 10.77.0.1 9194
+sleep 5
+blocked lan 192.168.51.10
+blocked phone 192.168.51.20
+ip netns exec phone /check tcp 172.21.4.2 1 172.21.4.20
+ip netns exec lan /check tcp 203.0.113.2 1
+echo REVOKED_OK
+echo restore | nc 10.77.0.1 9195
+probe phone 192.168.51.20
+echo RESTORED_OK
+sample full_idle
+load_private full
 pid=$(cat "$run/pid")
 echo idle >/phase
 (
@@ -154,6 +228,8 @@ iptables -S FORWARD | head -4
 iptables -C FORWARD -j OPAL_FWD
 ip netns exec guest /check tcp 203.0.113.2 1
 ip netns exec guest /dns tcp 192.168.9.1 ok
+ip netns exec phone /check udp 192.168.51.2 1 192.168.51.10
+blocked guest 192.168.51.10
 echo RELOAD_OK
 kill -9 "$pid"
 sleep 1
@@ -191,6 +267,32 @@ ip netns exec lan /check tcp 203.0.113.2 1
 ip netns exec lan /dns udp 192.168.8.1 ok
 sample boot
 echo BOOT_OK
+opalctl disable
+[ "$(opalctl status)" = DISABLED ]
+cmp /etc/config/firewall /initial
+opalctl home 100.64.0.1 192.168.51.0/24 172.21.4.0/24
+ready
+[ "$(opalctl status)" = "TUN 100.64.0.2 HOME" ]
+private_access home
+sample home_idle
+load_private home
+for proto in tcp udp; do
+ ip netns exec lan /check "$proto" 192.168.8.2 1 198.18.0.11
+ ip netns exec phone /check "$proto" 192.168.8.3 1 198.18.0.11
+ ip netns exec guest /check "$proto" 192.168.9.2 1 198.18.0.11
+done
+if iptables -t nat -S OPAL_DNS | grep -q DNAT; then exit 31; fi
+fw3 -q reload
+ip netns exec phone /check tcp 192.168.51.2 1 192.168.51.10
+sample home_reload
+/etc/init.d/opal-rs stop
+sleep 2
+[ ! -e /sys/class/net/opal0 ]
+blocked phone 192.168.51.10
+blocked lan 172.21.4.20
+blocked lan 100.64.0.1
+ip netns exec lan /check tcp 192.168.8.2 1 198.18.0.11
+echo SELECTIVE_OK
 echo end | nc 10.77.0.1 9193
 sleep 2
 opalctl disable
@@ -200,9 +302,12 @@ cmp /etc/config/firewall /initial
 [ -s /etc/opal-rs/keys.json ]
 if iptables-save | grep -q OPAL_; then exit 15; fi
 if ip6tables-save | grep -q OPAL_; then exit 16; fi
-if ip rule show | grep -q 5214; then exit 17; fi
-if ip -6 rule show | grep -q 5214; then exit 18; fi
+if ip rule show | grep -Eq "521[45]"; then exit 17; fi
+if ip -6 rule show | grep -Eq "521[45]"; then exit 18; fi
 ip netns exec lan /check tcp 192.168.8.2 1
+ip netns exec phone /check udp 192.168.8.3 1
+[ ! -e /sys/class/net/opal0 ]
+echo DISABLED_OK
 opkg remove opal-rs
 [ ! -e /usr/sbin/opalctl ] && [ ! -e /usr/libexec/opal-rs/gateway ] || exit 19
 echo ROLLBACK_OK

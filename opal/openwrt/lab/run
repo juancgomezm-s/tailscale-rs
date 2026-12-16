@@ -5,6 +5,7 @@ cd "$(dirname "$0")/../../.."
 : "${GL_ROOT:?unpacked GL-SFT1200 4.8.5 SquashFS}" "${M_KERNEL:?Malta vmlinuz}" "${X_KERNEL:?amd64 vmlinuz}"
 : "${M_MODROOT:?directory containing lib/modules}" "${X_MODROOT:?directory containing lib/modules}"
 : "${HEADSCALE:?static Headscale 0.29.8}" "${EXAMPLE:?Headscale example config}"
+: "${TS_DIR:?directory with official static tailscale and tailscaled}"
 v=${M_VERSION:-6.1.0-50-4kc-malta}
 xv=${X_VERSION:-6.12.117+deb13-amd64}
 logdir=$PWD/target/opal-vm
@@ -18,21 +19,16 @@ opal/gateway/test
 python3 opal/openwrt/package.py
 out=target/mipsel-unknown-linux-musl/opal
 mkdir -p "$work"/{src,m/{usr/{libexec,lib,sbin,share},dev,tmp,run,sys,proc,overlay}}
-cp "$out"/opal-rs_0.6.0-1_mips_siflower.ipk "$work/m/prod.ipk"
-git archive HEAD | tar xf - -C "$work/src"
-# Keep HTTP key discovery and the peer authorization handoff in the disposable build.
+cp "$out"/opal-rs_0.7.2-1_mips_siflower.ipk "$work/m/prod.ipk"
+# Compile the insecure key-fetch variant only in a disposable source tree.
+git ls-files -z | tar --null -T - -cf - | tar -C "$work/src" -xf -
 (
     cd "$work/src"
-    sed -i '/cfg.requested_hostname/i\    cfg.control_server_url = "http://10.77.0.1:18080".parse()?;' opal/gateway/main.rs
-    sed -i 's@eprintln!("Authorize privately {url}");@std::fs::write(dir.join("auth"),url.path().rsplit(\x27/\x27).next().unwrap())?;@' opal/gateway/main.rs
-    features=opal-gateway,ts_control/insecure-keyfetch
-    CARGO_PROFILE_DEV_DEBUG=0 cargo build --locked -p tailscale --features "$features" --bin opal-gateway
-    cp target/debug/opal-gateway "$work/peer"
-    sed -i "s@10.77.0.1:18080@control.opal.test:18080@g" opal/gateway/main.rs
-    sed -i "s@--features opal-gateway @--features $features @" opal/gateway/build
+    sed -i '/cfg.requested_hostname/i\    cfg.control_server_url = "http://control.opal.test:18080".parse()?;' opal/gateway/main.rs
+    sed -i 's@--features opal-gateway @--features opal-gateway,ts_control/insecure-keyfetch @' opal/gateway/build
     opal/gateway/build
     python3 opal/openwrt/package.py --lab "$out/opal-gateway.static"
-    cp "$out"/opal-rs_0.6.0-lab1_mips_siflower.ipk "$work/m/lab.ipk"
+    cp "$out"/opal-rs_0.7.2-lab1_mips_siflower.ipk "$work/m/lab.ipk"
 )
 lab=$PWD/opal/openwrt/lab
 gw=$PWD/opal/gateway
@@ -74,24 +70,24 @@ cp "$HEADSCALE" x/tmp/lab/headscale
 cp derp.yaml x/tmp/lab/
 sed -e 's@/var/lib/headscale@/tmp/lab@g;s@/var/run/headscale@/tmp/lab@g;s/127.0.0.1:8080/10.77.0.1:18080/g;s/disable_check_updates: false/disable_check_updates: true/;s/auto_update_enabled: true/auto_update_enabled: false/;s/^  urls:$/  urls: []/;/^    - https:.*derpmap/d;s/^  paths: \[\]/  paths: [derp.yaml]/' "$EXAMPLE" >x/tmp/lab/config.yaml
 for app in ip nft busybox; do cp "$(command -v "$app")" x/bin/; done
-for app in sh mount insmod cat seq mkdir sleep nc poweroff; do ln -s busybox x/bin/"$app"; done
-cp peer "$gw"/{exit.nft,up} x/
+for app in sh mount insmod cat seq mkdir sleep nc poweroff grep tail; do ln -s busybox x/bin/"$app"; done
+cp "$TS_DIR"/{tailscaled,tailscale} x/bin/
+cp "$lab"/home.nft x/
 cp "$lab"/peer-init x/init
 touch x/opal-lab-only
-gcc -static -Os -s "$gw"/tun.c -o x/bin/tun
 gcc -static -Os -s "$gw"/check.c -o x/bin/check
 cp "$(command -v dnsmasq)" x/bin/
 echo 'nobody:x:65534:65534:nobody:/:/bin/sh' >x/etc/passwd
 echo 'nogroup:x:65534:' >x/etc/group
 "$gw"/../cc -static -Os -s "$gw"/check.c -o m/check
 "$gw"/../cc -static -Os -s -Wall -Wextra -Werror "$lab"/dns.c -o m/dns
-for f in x/bin/{ip,nft,dnsmasq} x/peer; do
+for f in x/bin/{ip,nft,dnsmasq}; do
     ldd "$f" | awk '$2=="=>"{print $3}' | xargs -I% cp -L % x/lib/x86_64-linux-gnu/
 done
 cp -L /lib64/ld-linux-x86-64.so.2 x/lib64/
 (cd x; find . | cpio --quiet -o -H newc) >xi
 (cd m; find . | cpio --quiet -o -H newc | gzip -1) >mi.gz
-python3 "$lab/pair.py" "$logdir/phase6"
+python3 "$lab/pair.py" "$logdir/phase72"
 cp -a m cold
 "$lab/cold-prepare" cold
 (cd cold; find . | cpio --quiet -o -H newc | gzip -1) >cold.gz
@@ -100,5 +96,5 @@ if [[ -n "${QEMU_ROM:-}" ]]; then rom=(-L "$QEMU_ROM"); fi
 timeout 90 qemu-system-mipsel "${rom[@]}" -M malta -cpu 24Kf -m 128 -kernel "$M_KERNEL" \
     -append 'console=ttyS0,115200 rdinit=/init panic=1 random.trust_cpu=on quiet' \
     -initrd cold.gz -no-reboot -nodefaults -display none -serial stdio -nic none \
-    -device e1000,romfile= >"$logdir/phase6.cold" 2>&1
-python3 "$lab/check.py" "$logdir/phase6"
+    -device e1000,romfile= >"$logdir/phase72.cold" 2>&1
+python3 "$lab/check.py" "$logdir/phase72"

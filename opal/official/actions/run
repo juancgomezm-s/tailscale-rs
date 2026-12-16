@@ -25,8 +25,9 @@ if [[ $# == 0 ]]; then
     zig version
     unset CARGO_TARGET_DIR
     opal/gateway/build
+    opal/gateway/test
     python3 opal/openwrt/package.py
-    ipk=target/mipsel-unknown-linux-musl/opal/opal-rs_0.6.0-1_mips_siflower.ipk
+    ipk=target/mipsel-unknown-linux-musl/opal/opal-rs_0.7.2-1_mips_siflower.ipk
     echo '::endgroup::'
 elif [[ $# == 1 ]]; then
     ipk=$1

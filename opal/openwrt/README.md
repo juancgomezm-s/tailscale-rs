@@ -1,16 +1,28 @@
-# Fase 6 · Opal GL-SFT1200 con GL.iNet 4.8.5
+# Fase 7.2 · Opal GL-SFT1200 con GL.iNet 4.8.5
 
-**Paquete piloto para pruebas con acceso local al router.** No se ha conectado una cuenta real de Tailscale ni se ha probado el hardware físico. El paquete instala un cliente IPv4 que selecciona un Exit Node ya autorizado. El otro extremo debe estar disponible en la misma red privada. La identidad nueva requiere aprobación.
+**Paquete piloto 0.7.2-1.** El cliente del Opal traduce el origen de las conexiones al entrar en el túnel. Desde Tailscale se ve la identidad del Opal. El NAS y la laptop personal conservan sus propios permisos y credenciales. Limita el acceso a la WiFi principal a equipos de confianza. No se ha probado el hardware físico ni se ha registrado el router en una cuenta personal.
 
-La versión 0.6.0-1 incorpora recuperación de DNS al arrancar y `opalctl diagnose`. [Resultados contra Tailscale y prueba sin instalar](../official/README.md). El acceso oficial sigue pendiente de validación. Conservar un acceso de administración independiente del túnel.
+## Modos de operación
+
+| Comando | Destinos domésticos desde br-lan | Internet IPv4 de ambos puentes | Si se detiene el túnel |
+|---|---|---|---|
+| `opalctl home ROUTER CIDR...` | Router de subred y redes autorizadas | WAN de viaje y DNS habitual | Los destinos privados quedan bloqueados. Internet sigue por la WAN |
+| `opalctl full EXIT DNS ROUTER CIDR...` | Los mismos destinos | Exit Node y DNS indicado | Se bloquea el reenvío a Internet y a casa |
+| `opalctl disable` | Sin rutas de este cliente | Política original de GL.iNet | Sin protección del paquete |
+
+El perfil inicial es Desactivado. Para cambiar entre modos activos se exige desactivar primero. **Durante ese intervalo se restablece la WAN normal.** Desconecta antes los clientes si necesitas evitar que salgan directamente. Detener el servicio con `/etc/init.d/opal-rs stop` conserva las protecciones del perfil. El comando anterior `opalctl enable EXIT DNS` sigue disponible para VPN completa sin subredes.
+
+En casa, autoriza un router de subred que anuncie los prefijos necesarios. El mismo dispositivo puede servir de Exit Node, o se pueden indicar dos IP de Tailscale diferentes. Para la red principal se admiten la IPv4 de Tailscale del router de subred y entre uno y cuatro prefijos RFC 1918 canónicos y disjuntos. Cada prefijo debe aparecer exactamente en la lista autorizada para ese router. Para limitar el acceso a dos equipos se pueden anunciar y aprobar dos rutas /32 en lugar de toda la LAN. La aprobación de rutas y los permisos de acceso son independientes. No se publica la LAN de viaje.
+
+En ambos perfiles activos se bloquea el reenvío IPv6. Las direcciones privadas y 100.64.0.0/10 no seleccionadas quedan bloqueadas, incluso por la ruta de salida. Invitados en br-guest no pueden acceder a los destinos de casa. La protección cubre tráfico reenviado por el router, incluidos clientes WiFi asociados a esos puentes. No aísla equipos dentro del mismo puente ni cubre proxies locales, dispositivos en otras VLAN o tráfico originado por el propio Opal. Se usan IP explícitas. No hay MagicDNS ni descubrimiento de equipos por difusión.
 
 ## Compatibilidad
 
 Se verificó la [imagen oficial del Opal](https://dl.gl-inet.com/router/sft1200) del 25 de noviembre de 2026, SHA-256 del archivo de actualización común `63c0094bef87fdaec4d339d50973ade384286493a5e7244865f18b6f8526907b`. La imagen contiene OpenWrt 18.06 con Linux 4.14.90, paquetes mips_siflower, opkg, procd, fw3, iptables legacy 1.8.2, ip-full y kmod-tun. El paquete exige esa revisión por ser la única analizada. La imagen habilita aceleración por defecto.
 
 - La instalación comprueba el modelo, la revisión, 10 MiB libres en /usr y las sumas de los archivos extraídos. El paquete queda inactivo.
-- La activación exige al menos 32 MiB disponibles, cero swap, br-lan, TUN, reenvío IPv4 y aceleración desactivada. Reserva la tabla 5214, prioridades 2 y 3 y cadenas OPAL_. Rechaza conflictos y cambios de firewall pendientes. No habilita swap ni necesita USB.
-- El alcance son los clientes detrás de br-lan y br-guest. Incluye WiFi si está en esos puentes. El tráfico del propio router, otras VLAN y los proxies locales quedan fuera. Se bloquea el reenvío IPv6 y el acceso directo de clientes a 100.64.0.0/10. Se redirige DNS convencional TCP y UDP 53 al resolvedor IPv4 indicado. Elegir uno alcanzable por el Exit Node y fuera de las redes locales. Puede dejar de funcionar la resolución de nombres locales.
+- La activación exige al menos 32 MiB disponibles, cero swap, br-lan, TUN, reenvío IPv4 y aceleración desactivada. Reserva las tablas 5214 y 5215, prioridades 2 y 3 y cadenas OPAL_. Rechaza conflictos y cambios de firewall pendientes. No habilita swap ni necesita USB.
+- En VPN completa se redirige DNS convencional TCP y UDP 53 al resolvedor IPv4 público indicado. No utilizar un DNS de la LAN, de la red de viaje o de Tailscale. Solo casa deja el DNS existente sin cambios. Si se consulta un nombre privado, la consulta podría llegar al resolvedor de viaje. Usar direcciones IP.
 - La política de los puentes da prioridad al túnel sobre otras reglas de reenvío. No combinar con otro cliente VPN, multi-WAN, aceleración, controles parentales o reglas personalizadas sin revisar su orden y probar el aislamiento. El acceso local de administración no depende del túnel.
 
 ## Piloto asistido
@@ -24,22 +36,31 @@ df -k /usr
 grep -E 'MemAvailable|SwapTotal' /proc/meminfo
 cd /tmp
 sha256sum -c SHA256SUMS
-opkg install ./opal-rs_0.6.0-1_mips_siflower.ipk
+opkg install ./opal-rs_0.7.2-1_mips_siflower.ipk
 opalctl status
 opalctl diagnose
 ```
 
 El diagnóstico no requiere un Exit Node. Si falla, mantener desactivado el paquete. Verificar el reloj, la conexión WAN y la resolución del propio router antes de probar la activación. La dirección DNS indicada en `enable` se aplica a los clientes de los puentes. El propio router necesita resolver el servidor de control antes de tener túnel y usa su configuración normal de DNS. La opción `opal-dns` reintenta con IPv4 si falla la consulta combinada. No cambia el servidor elegido, el nombre TLS ni las autoridades de confianza.
 
-Desactivar la aceleración de red en GL.iNet y comprobar que ya no esté activa. Este ajuste es manual y se conserva al quitar el paquete. Antes de activar debe existir un Exit Node aprobado. El ejemplo usa direcciones ilustrativas. Reemplazar ambas. La activación bloquea la salida directa de los clientes incluso mientras se espera autorización.
+Desactivar manualmente la aceleración de red en GL.iNet y verificar que quedó desactivada. El ajuste se conserva al retirar el paquete. Sustituir todas las direcciones ilustrativas por las propias. Elegir una LAN doméstica que no coincida con las redes del Opal ni con la WAN de viaje. La activación rechaza conflictos detectables en la tabla principal.
+
+Ejemplo de Solo casa con dos destinos publicados por el NAS.
 
 ```sh
 opalctl check
-opalctl enable 100.64.0.1 1.1.1.1
+opalctl home 100.64.0.1 192.168.51.10/32 192.168.51.20/32
 opalctl status
 ```
 
-Si aparece `DNS_WAIT` al arrancar, el gateway espera al DNS en el mismo proceso con pausas de 1, 2, 4, 8, 16 y luego 30 segundos entre intentos. El bloqueo sigue activo. `WAITING` indica que aún falta completar otra etapa. Cuando aparezca AUTH_REQUIRED, ejecutar `opalctl login` en una terminal privada y abrir el enlace en el navegador de un equipo que tenga Internet, por ejemplo el teléfono con datos móviles. No compartir el enlace. La identidad queda en /etc/opal-rs con directorio privado. El enlace temporal se borra después de autorizar. No incluir claves ni /var/run/opal-rs en reportes. El estado TUN confirma la configuración local. Verificar aparte la IP pública desde cada puente y la ausencia de salida con la VPN caída.
+Ejemplo independiente de VPN completa desde el estado desactivado, con el mismo equipo de casa como Exit Node y router de una subred aprobada.
+
+```sh
+opalctl full 100.64.0.1 1.1.1.1 100.64.0.1 192.168.51.0/24
+opalctl status
+```
+
+Si aparece `DNS_WAIT` al arrancar, el gateway espera al DNS en el mismo proceso con pausas de 1, 2, 4, 8, 16 y luego 30 segundos entre intentos. El bloqueo sigue activo. `WAITING` indica que aún falta completar otra etapa. Cuando aparezca AUTH_REQUIRED, ejecutar `opalctl login` en una terminal privada y abrir el enlace en el navegador de un equipo que tenga Internet, por ejemplo el teléfono con datos móviles. No compartir el enlace. La identidad queda en /etc/opal-rs con directorio privado. El enlace temporal se borra después de autorizar. No incluir claves ni /var/run/opal-rs en reportes. El estado TUN confirma la configuración local. Verificar por separado la IP de salida de cada puente, el acceso a casa y el bloqueo esperado al detener el servicio.
 
 ## Reversión
 
@@ -102,4 +123,4 @@ opal/gateway/test
 python3 opal/openwrt/package.py
 ```
 
-La salida se genera en target/mipsel-unknown-linux-musl/opal. Para repetir el laboratorio, usar un checkout limpio, GNU tar, cpio, kmod, xz, gcc estático, BusyBox estático, iproute2, nftables, dnsmasq (2.91 en la VM del Exit Node), qemu-system-mipsel y qemu-system-x86_64. Exportar rutas absolutas para GL_ROOT (SquashFS de 4.8.5 extraído sin dispositivos), HEADSCALE, EXAMPLE (config-example.yaml de la misma versión), M_KERNEL y X_KERNEL (imágenes de Linux), M_MODROOT y X_MODROOT (raíces con lib/modules e índices de depmod). Las versiones de referencia son 6.1.0-50-4kc-malta y 6.12.117+deb13-amd64. Se pueden indicar M_VERSION y X_VERSION. Ejecutar `opal/openwrt/lab/run`. El script integra los pasos del laboratorio y guarda las consolas en target/opal-vm. El ensayo original ejecutó los pasos por separado. La variante HTTP se construye en una copia temporal de HEAD. El verificador de consolas se puede ejecutar independientemente con `python3 opal/openwrt/lab/check.py PREFIJO` para los archivos .m, .x y .cold.
+La salida se genera en target/mipsel-unknown-linux-musl/opal. Para repetir el laboratorio, usar un checkout limpio, GNU tar, cpio, kmod, xz, gcc estático, BusyBox estático, iproute2, nftables, dnsmasq (2.91 en la VM del Exit Node), qemu-system-mipsel y qemu-system-x86_64. Se necesita también TS_DIR con los ejecutables estáticos tailscale y tailscaled de la versión 1.106.6 para Linux amd64. Exportar rutas absolutas para GL_ROOT (SquashFS de 4.8.5 extraído sin dispositivos), HEADSCALE, EXAMPLE (config-example.yaml de la misma versión), M_KERNEL y X_KERNEL (imágenes de Linux), M_MODROOT y X_MODROOT (raíces con lib/modules e índices de depmod). Las versiones de referencia son 6.1.0-50-4kc-malta y 6.12.117+deb13-amd64. Se pueden indicar M_VERSION y X_VERSION. Ejecutar `opal/openwrt/lab/run`. El script integra los pasos del laboratorio y guarda las consolas en target/opal-vm. El ensayo original ejecutó los pasos por separado. La variante HTTP se construye en una copia temporal de HEAD. El verificador de consolas se puede ejecutar independientemente con `python3 opal/openwrt/lab/check.py PREFIJO` para los archivos .m, .x y .cold.

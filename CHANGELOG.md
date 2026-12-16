@@ -4,6 +4,7 @@ Record breaking or significant changes here. All dates are UTC.
 
 ## Unreleased - December 2026
 
+- Opal 0.7.2 adds split and full IPv4 routing with explicit home prefixes, guest isolation and separate routing guards.
 - Opal fork adds a control-plane diagnostic and retries DNS on startup while keeping the forwarding guard active.
 
 - **Breaking** (Rust API): key state files' permissions are restricted to 0600 on unix and a

@@ -36,10 +36,10 @@ static void serve(int fd) {
     }
 }
 int main(int argc,char**argv) {
-    assert(argc==4);
+    assert(argc==4 || argc==5);
     tcp=!strcmp(argv[1],"tcp");
     dst.sin_family=AF_INET;
-    dst.sin_addr.s_addr=inet_addr("198.18.0.10");
+    dst.sin_addr.s_addr=inet_addr(argc==5 ? argv[4] : "198.18.0.10");
     dst.sin_port=htons(9321);
     int s=socket(AF_INET,tcp?SOCK_STREAM:SOCK_DGRAM,0);
     assert(s>=0);

@@ -1,4 +1,4 @@
-# Fase 7.1 · Canal de control oficial
+# Fases 7.1 y 7.2 · Canal de control oficial
 
 [Ejecutar en GitHub Actions](https://github.com/juancgomezm-s/tailscale-rs/actions/workflows/opal-control.yml) sobre `main`. El flujo requiere Actions habilitado en el fork y acceso de lectura al contenido. No requiere secretos, claves de la red ni acceso al router. Los resultados se muestran en el registro del trabajo.
 
@@ -24,4 +24,4 @@ El flujo inicia dos VM sucesivas con el mismo ejecutable. El verificador exige l
 
 Solo si los dos arranques pasan, el flujo conserva el IPK probado, su suma SHA-256 y las mediciones como artefacto durante 14 días. Dos compilaciones con la misma versión pueden producir hashes distintos.
 
-El ensayo abarca el establecimiento de la conexión. Validar el acceso a una cuenta requiere una autorización posterior fuera de los registros públicos. El consumo bajo carga y el pico del gateway completo se midieron en la [fase 6](../../openwrt/README.md) con Headscale. El consumo del emulador en el host no representa el del gateway.
+El ensayo abarca el establecimiento de la conexión. Validar el acceso a una cuenta requiere una autorización posterior fuera de los registros públicos. El consumo bajo carga y el pico del gateway completo se midieron en el [laboratorio de enrutamiento](../../openwrt/README.md) con Headscale. El consumo del emulador en el host no representa el del gateway.

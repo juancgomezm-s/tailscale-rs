@@ -40,6 +40,17 @@ impl RouteUpdater {
 
         let mut routes = PeerRoutesInner::default();
 
+        // Rebuild the exclusions before inserting more specific, authorized peer routes.
+        // A withdrawn subnet must never fall through to an exit's default route.
+        #[cfg(all(feature = "opal-tun", target_os = "linux"))]
+        if crate::gateway::MODE.get().is_some() {
+            for net in crate::gateway::PROTECTED {
+                routes
+                    .overlay_out_routes
+                    .insert(net.into(), OutboundRouteAction::Drop);
+            }
+        }
+
         for (id, peer) in peers {
             let span = tracing::trace_span!(
                 "peer_route_update",
