@@ -10,6 +10,17 @@ mkdir -m 700 "$out"
 cd "$here/../../.."
 mkdir "$work/src"
 git archive HEAD | tar -xC "$work/src"
+# Only a new, explicitly targeted run may enable the connectivity check.
+unset OPAL_TARGET OPAL_SALT
+if [ "${GITHUB_EVENT_NAME:-}" = push ]; then
+    OPAL_TARGET=$(git log -1 --format='%(trailers:key=Opal-Target,valueonly)' | tr -d '\n')
+    if [ -n "$OPAL_TARGET" ]; then
+        [[ "$OPAL_TARGET" =~ ^[0-9a-f]{64}$ ]]
+        export OPAL_TARGET
+        OPAL_SALT=$(/usr/bin/python3 -B -c 'import sys;sys.path.insert(0,"opal/official/pilot");import pilot;print(pilot.recipient().hex())')
+        export OPAL_SALT
+    fi
+fi
 cd "$work"
 fetch() {
     curl --proto '=https' --proto-redir '=https' --fail --silent --show-error --location \
@@ -33,6 +44,10 @@ echo 'ziglang==0.13.0 --hash=sha256:3ce0c9f16547e5d61b32e0d226926e9a2552ef4b91fc
 python3 -m pip install --target "$work/zig" --disable-pip-version-check --only-binary=:all: --no-deps --require-hashes -r zig.txt
 export PATH="$work/zig/ziglang:$PATH" RUSTUP_TOOLCHAIN=nightly-2026-12-15
 rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rust-src
+if [ -n "${OPAL_TARGET:-}" ]; then
+    ln -s busybox root/bin/ping
+    zig cc -target mipsel-linux-musl -mcpu=mips32r2 -msoft-float -static -Os -s -Wall -Wextra -Werror "$here/rdp.c" -o root/rdp
+fi
 cd src
 python3 "$here/prepare.py"
 opal/gateway/build

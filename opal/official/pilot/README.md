@@ -33,3 +33,11 @@ python3 -B opal/official/pilot/local.py result "$dir/recipient" "$SHA" "$RUN" "$
 ```
 
 La solicitud y las mediciones están cifradas para el destinatario con X25519, HKDF-SHA256 y AES-GCM y se vinculan al commit y al identificador de ejecución. Comprobar la procedencia de los artefactos en el propio trabajo. Las claves del nodo no salen del invitado. Los valores de memoria se expresan en KiB. `pass` requiere la asignación de IPv4, comprobaciones sucesivas del mismo nodo, al menos 30 muestras de reposo dentro de 8192 KiB, pico de hasta 25600 KiB y cero swap. Eliminar la clave local al terminar. No guardar enlaces, claves ni resultados privados en el repositorio.
+
+## Prueba opcional de un único equipo
+
+El flujo de alta ordinario sigue sin contactar equipos de la LAN. Para una comprobación directa con un equipo propio que ejecute Tailscale se admite, únicamente en pushes a main del mismo fork, un segundo pie de commit llamado `Opal-Target`. Su valor es el resumen hexadecimal BLAKE2s de los 32 bytes de la clave pública de recepción concatenados con el nombre corto de Tailscale del destino en ASCII y minúsculas. El resumen sirve para evitar publicar nombres en claro. Alguien podría adivinar nombres sencillos, por lo que este mecanismo no debe usarse para identificadores confidenciales.
+
+El invitado solicita el nombre `opal-vm-74`. Espera el mapa de Tailscale y exige una coincidencia exacta y única. Sin ella, la prueba no envía tráfico a los dispositivos. Con ella, solo instala una ruta de host por la interfaz del túnel. Prueba eco ICMP y una conexión TCP al servicio de Escritorio remoto del destino. No envía credenciales ni datos de aplicación. El reenvío permanece deshabilitado. Las comprobaciones de acceso desde clientes LAN o WiFi son independientes.
+
+El estado del flujo sigue midiendo registro y memoria. El resultado privado contiene `peer`, `echo` y `rdp` cuando corresponde. Solo `rdp=open` confirma que el puerto aceptó la conexión en ese momento. La prueba no inicia una sesión de escritorio. La IP del equipo seleccionado permanece dentro del invitado.

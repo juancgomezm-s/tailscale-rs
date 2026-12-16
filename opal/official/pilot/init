@@ -25,6 +25,22 @@ mkdir /state
 export OPAL_STATE_DIR=/state OPAL_MANAGED=1
 /tun /gateway --pilot >/tmp/status 2>/tmp/error &
 pid=$!
+single() {
+    target=$(cat /tmp/selected 2>/dev/null || :)
+    case "$target" in
+        ambiguous) echo "PEER ambiguous"; return ;;
+        100.*) ;;
+        *) echo "PEER missing"; return ;;
+    esac
+    [ "$target" != "$(cat /var/run/opal-rs/assigned)" ] || { echo "PEER invalid"; return; }
+    ip route add "$target/32" dev opal0 || { echo "PEER invalid"; return; }
+    ip route get "$target" | grep -q 'dev opal0' || { echo "PEER invalid"; return; }
+    echo "PEER matched"
+    if ping -I opal0 -c 4 -W 3 "$target" >/dev/null 2>&1; then echo "ECHO yes"; else echo "ECHO no"; fi
+    [ "$target" = "$(cat /tmp/selected)" ] || { echo "RDP changed"; return; }
+    answer=$(/rdp "$target" 2>/dev/null) || answer=unavailable
+    echo "RDP $answer"
+}
 step=0
 uptime=0
 sent=0
@@ -41,6 +57,10 @@ while [ "$step" -lt 1500 ] || [ "$uptime" -gt 0 ]; do
             printf 'ASSIGNED %s\n' "$(cat /var/run/opal-rs/assigned)"
         fi
         uptime=$((uptime+1))
+        if [ "$uptime" = 12 ] && [ -x /rdp ]; then
+            single >/tmp/device-test 2>/dev/null &
+            test_pid=$!
+        fi
     fi
     awk -v phase="$uptime" '/^VmRSS:/{rss=$2}/^VmHWM:/{h=$2}/^VmSwap:/{print "MEM",phase,rss,h,$2}' "/proc/$pid/status"
     if [ "$uptime" -ge 50 ]; then
@@ -49,6 +69,10 @@ while [ "$step" -lt 1500 ] || [ "$uptime" -gt 0 ]; do
         grep -q '^0$' /proc/sys/net/ipv4/ip_forward || exit 8
         if [ -s /tmp/pilot-flags ]; then
             echo "ROUTE_FLAGS $(cat /tmp/pilot-flags)"
+        fi
+        if [ -x /rdp ]; then
+            wait "$test_pid" || :
+            cat /tmp/device-test
         fi
         echo STABLE
         kill "$pid"

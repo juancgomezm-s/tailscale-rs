@@ -62,6 +62,15 @@ class TestPilot(unittest.TestCase):
         self.assertTrue(report["private_route"])
         self.assertFalse(report["exit_route"])
 
+    def test_device_check_is_private(self):
+        for status in ("missing", "ambiguous", "matched"):
+            events = ["PEER " + status, "ECHO yes", "RDP open"]
+            self.assertTrue(self.check(START + END[:-2] + events + END[-2:]))
+            report = json.loads(unseal(self.key, b"run/result", (self.root / "result.enc").read_bytes()))
+            self.assertEqual(report["peer"], status)
+            self.assertEqual(report.get("rdp") == "open", status == "matched")
+            self.assertNotIn("rdp", (self.root / "summary").read_text())
+
     def test_budget(self):
         for v in ("MEM 12 6740 26000 0", "MEM 12 6740 6900 1"):
             with self.assertRaises(ValueError):

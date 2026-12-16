@@ -93,6 +93,12 @@ def monitor(lines, root, dst, session):
         elif re.fullmatch("ROUTE_FLAGS [01] [01]", line) and data["address"]:
             data["private_route"] = line.split()[1] == "1"
             data["exit_route"] = line.split()[2] == "1"
+        elif re.fullmatch("PEER (matched|missing|invalid|ambiguous)", line) and data["address"]:
+            data["peer"] = line.split()[1]
+        elif data.get("peer") == "matched" and re.fullmatch("ECHO (yes|no)", line):
+            data["echo"] = line.endswith("yes")
+        elif data.get("peer") == "matched" and re.fullmatch("RDP (open|refused|unreachable|unavailable|changed)", line):
+            data["rdp"] = line.split()[1]
         elif line == "STABLE":
             data["stable"] = True
         elif line.startswith("PILOT_RC="):
