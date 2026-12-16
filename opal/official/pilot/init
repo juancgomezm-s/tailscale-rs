@@ -26,19 +26,32 @@ export OPAL_STATE_DIR=/state OPAL_MANAGED=1
 /tun /gateway --pilot >/tmp/status 2>/tmp/error &
 pid=$!
 single() {
-    target=$(cat /tmp/selected 2>/dev/null || :)
-    case "$target" in
-        ambiguous) echo "PEER ambiguous"; return ;;
-        100.*) ;;
-        *) echo "PEER missing"; return ;;
-    esac
+    # A self address can precede the first complete peer map.
+    attempts=0
+    while :; do
+        target=$(cat /tmp/selected 2>/dev/null || :)
+        case "$target" in
+            ambiguous) echo "PEER ambiguous"; return ;;
+            100.*) break ;;
+            missing|'') ;;
+            *) echo "PEER invalid"; return ;;
+        esac
+        if [ "$attempts" -ge 30 ]; then
+            if [ -n "$target" ]; then echo "PEER missing"; else echo "PEER pending"; fi
+            return
+        fi
+        attempts=$((attempts+1))
+        sleep 1
+    done
     [ "$target" != "$(cat /var/run/opal-rs/assigned)" ] || { echo "PEER invalid"; return; }
     ip route add "$target/32" dev opal0 || { echo "PEER invalid"; return; }
-    ip route get "$target" | grep -q 'dev opal0' || { echo "PEER invalid"; return; }
+    ip route show | awk -v host="$target" '($1==host || $1==host "/32") && $2=="dev" && $3=="opal0" {ok=1} END{exit !ok}' || { echo "PEER invalid"; return; }
+    [ "$target" = "$(cat /tmp/selected)" ] || { echo "PEER invalid"; return; }
     echo "PEER matched"
     if ping -I opal0 -c 4 -W 3 "$target" >/dev/null 2>&1; then echo "ECHO yes"; else echo "ECHO no"; fi
     [ "$target" = "$(cat /tmp/selected)" ] || { echo "RDP changed"; return; }
     answer=$(/rdp "$target" 2>/dev/null) || answer=unavailable
+    [ "$target" = "$(cat /tmp/selected)" ] || answer=changed
     echo "RDP $answer"
 }
 step=0

@@ -93,7 +93,7 @@ def monitor(lines, root, dst, session):
         elif re.fullmatch("ROUTE_FLAGS [01] [01]", line) and data["address"]:
             data["private_route"] = line.split()[1] == "1"
             data["exit_route"] = line.split()[2] == "1"
-        elif re.fullmatch("PEER (matched|missing|invalid|ambiguous)", line) and data["address"]:
+        elif re.fullmatch("PEER (matched|missing|pending|invalid|ambiguous)", line) and data["address"]:
             data["peer"] = line.split()[1]
         elif data.get("peer") == "matched" and re.fullmatch("ECHO (yes|no)", line):
             data["echo"] = line.endswith("yes")
@@ -123,6 +123,9 @@ def monitor(lines, root, dst, session):
         state = "verification_failed"
     data["state"] = state
     data["pass"] = ok
+    # Enrollment and service connectivity are independent outcomes.
+    if "peer" in data:
+        data["rdp_verified"] = bool(ok and data["peer"] == "matched" and data.get("rdp") == "open")
     # An allowlist keeps all device and network information out of the logs.
     summary = {"state": state, **{k: data[k] for k in ("idle", "peak", "samples", "swap")}}
     store(root / "summary", json.dumps(summary).encode())

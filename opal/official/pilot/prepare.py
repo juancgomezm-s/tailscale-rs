@@ -74,7 +74,7 @@ if os.environ.get("OPAL_TARGET"):
     lock = Path("Cargo.lock")
     marker = 'name = "ts_runtime"\nversion = "0.8.0"\ndependencies = [\n'
     change(lock, marker, marker + ' "blake2",\n')
-    change(path, '"opal-vm-73"', '"opal-vm-74"')
+    change(path, '"opal-vm-73"', '"opal-vm-74b"')
     peer = Path(__file__).with_name("peer.rs").read_text()
     with (base / "gateway.rs").open("a") as f:
         f.write("\n" + peer)

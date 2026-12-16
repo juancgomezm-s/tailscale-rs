@@ -1,4 +1,4 @@
-// Compiled in the temporary probe only. Match one bare MagicDNS name.
+// Compiled in the temporary probe only. Require both the exact node name and the assigned IPv4.
 pub(crate) fn selected(peer: &ts_control::Node) -> bool {
     use blake2::{Blake2s256, Digest};
     let ip = peer.tailnet_address.ipv4.addr();
@@ -7,6 +7,7 @@ pub(crate) fn selected(peer: &ts_control::Node) -> bool {
     }
     let mut key = Blake2s256::new();
     key.update(include_bytes!("pilot.salt"));
+    key.update(ip.octets());
     key.update(peer.hostname.to_ascii_lowercase().as_bytes());
     let digest: [u8; 32] = key.finalize().into();
     digest == *include_bytes!("pilot.target")
