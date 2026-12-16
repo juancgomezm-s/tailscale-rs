@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Build only from the checked-out commit. No account tokens, persisted VM or key file.
+set -euo pipefail
+umask 077
+here=$(cd "$(dirname "$0")" && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+out=/dev/shm/opal-pilot
+mkdir -m 700 "$out"
+cd "$here/../../.."
+mkdir "$work/src"
+git archive HEAD | tar -xC "$work/src"
+cd "$work"
+fetch() {
+    curl --proto '=https' --proto-redir '=https' --fail --silent --show-error --location \
+        --retry 3 --max-time 120 "https://deb.debian.org/debian/pool/main/$1" -o "$2"
+}
+fetch 'l/linux/linux-image-6.1.0-50-4kc-malta_6.1.176-1_mipsel.deb' malta.deb
+fetch 'b/busybox/busybox-static_1.35.0-4+deb12u1+b1_mipsel.deb' busy.deb
+sha256sum -c "$here/../actions/debian.sha256"
+dpkg-deb -x malta.deb kernel
+dpkg-deb -x busy.deb busy
+v=6.1.0-50-4kc-malta
+mkdir -p root/{bin,dev,etc,proc,sys,tmp,var/run/opal-rs,usr/libexec/opal-rs}
+cp "kernel/boot/vmlinuz-$v" "$out/kernel"
+cp "kernel/lib/modules/$v/kernel/drivers/net/"{ethernet/intel/e1000/e1000,tun}.ko root/
+cp busy/bin/busybox root/bin/
+for app in sh mount awk grep insmod ip sleep cat mkdir; do ln -s busybox "root/bin/$app"; done
+cp "$here/init" root/init
+cp "$here/online" root/usr/libexec/opal-rs/policy
+chmod 755 root/{init,usr/libexec/opal-rs/policy}
+echo 'ziglang==0.13.0 --hash=sha256:3ce0c9f16547e5d61b32e0d226926e9a2552ef4b91fccf7ab5ea1a623a77824b' >zig.txt
+python3 -m pip install --target "$work/zig" --disable-pip-version-check --only-binary=:all: --no-deps --require-hashes -r zig.txt
+export PATH="$work/zig/ziglang:$PATH" RUSTUP_TOOLCHAIN=nightly-2026-12-15
+rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rust-src
+cd src
+python3 "$here/prepare.py"
+opal/gateway/build
+opal/gateway/test
+cp target/mipsel-unknown-linux-musl/opal/opal-gateway.static ../root/gateway
+cp target/mipsel-unknown-linux-musl/opal/opal-tun ../root/tun
+cd ..
+sha256sum root/gateway
+touch root/opal-pilot
+(cd root; find . | cpio --quiet -o -H newc | gzip -1) >"$out/initrd"

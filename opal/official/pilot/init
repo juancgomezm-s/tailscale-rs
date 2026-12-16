@@ -1,0 +1,57 @@
+#!/bin/sh
+[ "$$" = 1 ] && [ -f /opal-pilot ] || exit 2
+export PATH=/bin LC_ALL=C
+mount -t proc proc /proc
+mount -t sysfs sys /sys
+mount -t devtmpfs devtmpfs /dev
+exec >/dev/console 2>&1
+trap 'echo "PILOT_RC=$?"; echo b >/proc/sysrq-trigger' EXIT
+set -eu
+umask 077
+awk '/^MemTotal:/ { print "RAM " $2 } /^SwapTotal:/ { print "SWAP " $2 }' /proc/meminfo
+grep -q '^SwapTotal: *0 kB' /proc/meminfo
+[ ! -e /sys/block/sda ] && [ ! -e /sys/block/vda ] || exit 3
+insmod /e1000.ko
+insmod /tun.ko
+ip link set lo up
+ip link set eth0 up
+ip addr add 10.0.2.15/24 dev eth0
+ip route add default via 10.0.2.2
+echo 0 >/proc/sys/net/ipv4/ip_forward
+echo 'nameserver 10.0.2.3' >/etc/resolv.conf
+sleep 2
+/gateway --diagnose 2>/dev/null
+mkdir /state
+export OPAL_STATE_DIR=/state OPAL_MANAGED=1
+/tun /gateway --pilot >/tmp/status 2>/tmp/error &
+pid=$!
+step=0
+uptime=0
+sent=0
+while [ "$step" -lt 720 ]; do
+    kill -0 "$pid" 2>/dev/null || exit 4
+    step=$((step+1))
+    if [ "$sent" = 0 ] && [ -s /var/run/opal-rs/auth-url ]; then
+        printf 'REQUEST %s\n' "$(cat /var/run/opal-rs/auth-url)"
+        sent=1
+    fi
+    if [ -s /var/run/opal-rs/assigned ]; then
+        [ "$sent" = 1 ] && [ ! -e /var/run/opal-rs/auth-url ] || exit 5
+        if [ "$uptime" = 0 ]; then
+            printf 'ASSIGNED %s\n' "$(cat /var/run/opal-rs/assigned)"
+        fi
+        uptime=$((uptime+1))
+    fi
+    awk -v phase="$uptime" '/^VmRSS:/{rss=$2}/^VmHWM:/{h=$2}/^VmSwap:/{print "MEM",phase,rss,h,$2}' "/proc/$pid/status"
+    if [ "$uptime" -ge 50 ]; then
+        [ "$(grep -c '^SELF_OK$' /tmp/status)" -ge 2 ] || exit 6
+        ip addr show dev opal0 | grep -q 'inet 100[.]' || exit 7
+        grep -q '^0$' /proc/sys/net/ipv4/ip_forward || exit 8
+        echo STABLE
+        kill "$pid"
+        wait "$pid" 2>/dev/null || :
+        exit 0
+    fi
+    sleep 1
+done
+exit 9

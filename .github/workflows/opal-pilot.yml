@@ -1,0 +1,62 @@
+name: Opal 7.3 - private approval
+on:
+  workflow_dispatch:
+    inputs:
+      recipient:
+        description: One-use X25519 PUBLIC recipient, base64url (never a secret)
+        type: string
+        required: true
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/opal-pilot.yml
+      - opal/official/pilot/**
+permissions:
+  contents: read
+concurrency:
+  group: opal-private-pilot
+  cancel-in-progress: false
+jobs:
+  pilot:
+    if: >-
+      github.repository == 'juancgomezm-s/tailscale-rs' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, 'Opal-Recipient: '))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 32
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install QEMU and build tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends binutils-mipsel-linux-gnu cpio qemu-system-mips qemu-user python3-pip python3-cryptography
+      - name: Test guest event validation and encryption
+        run: /usr/bin/python3 -B opal/official/pilot/test_pilot.py
+      - name: Prepare RAM-only MIPS client
+        run: opal/official/pilot/build
+      - name: Request authorization on the official service
+        env:
+          OPAL_RECIPIENT: ${{ inputs.recipient }}
+        run: /usr/bin/python3 -B opal/official/pilot/pilot.py start
+      - name: Share encrypted request
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: Opal-request-${{ github.run_attempt }}
+          path: /dev/shm/opal-pilot/request.enc
+          if-no-files-found: error
+          retention-days: 1
+      - name: Wait for interactive approval and verify guest
+        run: /usr/bin/python3 -B opal/official/pilot/pilot.py wait
+      - name: Save encrypted measurements
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: Opal-result-${{ github.run_attempt }}
+          path: /dev/shm/opal-pilot/result.enc
+          if-no-files-found: ignore
+          retention-days: 1
+      - name: Remove the temporary image
+        if: always()
+        run: rm -rf -- /dev/shm/opal-pilot

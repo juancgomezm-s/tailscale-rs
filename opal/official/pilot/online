@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+[ -f /opal-pilot ] && [ "$1" = online ] && [ "$#" = 2 ]
+ip addr add "$2/32" dev opal0
+ip link set opal0 mtu 1280 up
+echo "$2" >/var/run/opal-rs/assigned
