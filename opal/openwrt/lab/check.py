@@ -31,6 +31,10 @@ def check(router, peer, cold):
             for source in ("192.168.51.2", "172.21.4.2"):
                 prefix = f"PASS {proto} source={source} frames=32 retries="
                 require(block.count(prefix) == 5, f"{mode} {proto} {source}")
+    split = router.split("LOAD_OK home", 1)[1].split("SELECTIVE_OK", 1)[0]
+    for proto in ("tcp", "udp"):
+        for source in ("192.168.8.2", "192.168.8.3", "192.168.9.2"):
+            require(f"PASS {proto} source={source} frames=1 " in split, "split client WAN")
     print("PASS 40 private sessions, two trusted clients, two subnets, guest isolation and revocation")
     require(peer.count("Node opal-router registered") == 1, "registration")
     require('iifname "eth0" ip daddr 198.18.0.10 counter packets 0 bytes 0' in peer, "WAN leak")
@@ -50,6 +54,9 @@ def check(router, peer, cold):
                         (2 if dst == "192.0.2.53" else 1), "DNS answer")
     require(peer.count("from 203.0.113.2") >= 22, "DNS via exit")
     require(len(re.findall(r"^DNS (tcp|udp) dst=", router, re.M)) == 22, "DNS count")
+    all_retries = re.findall(r"^PASS (?:tcp|udp) source=\S+ frames=32 retries=(\d+)$", router, re.M)
+    require(len(all_retries) == 60, "load completion")
+    print("60 load sessions, application retries", sum(map(int, all_retries)))
     print("PASS DNS startup, UDP/TCP, NXDOMAIN, NAT and fail-closed")
     require("PASS tcp source=192.168.8.2 frames=1 " in router, "WAN restoration")
     require(re.search(r"^SwapTotal:\s+0 kB$", router, re.M), "swap")

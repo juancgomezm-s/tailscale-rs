@@ -76,6 +76,30 @@ opkg remove opal-rs
 
 Así se quitan el arranque, la inclusión propia de fw3, las cadenas, las rutas y los selectores. La desactivación se puede repetir. El archivo de identidad se conserva para no perder el registro. Si se retira el dispositivo definitivamente, revocar su identidad en la administración de la red y eliminar la clave local de forma consciente.
 
+## Resultados de la fase 7.2 en VM
+
+El 16 de diciembre de 2026 se probaron los tres modos con un router MIPS de 128 MiB, Linux Malta 6.1 y utilidades del firmware GL.iNet 4.8.5. No se conectó almacenamiento USB y el kernel reportó cero swap. En el extremo de casa, un solo equipo anunció la salida y las dos subredes. El tráfico pasó entre dos VM por un enlace privado. Los tres clientes simulados usaron interfaces virtuales.
+
+| Modo | Prueba | Resultado observado |
+|---|---|---|
+| Solo casa | Dos clientes principales, un invitado y dos redes domésticas | Los clientes principales llegaron a los tres destinos privados. El invitado quedó bloqueado. Los tres salieron por la WAN de viaje. Al detener el túnel, la casa quedó bloqueada y la WAN siguió disponible |
+| VPN completa | Los dos puentes usaron el Exit Node. Se retiró y restituyó una ruta | Los clientes principales perdieron acceso a la red retirada. La segunda red y la salida siguieron operativas. Al volver a autorizar se recuperó el acceso con el mismo proceso |
+| Desactivado | Doble desactivación, recuperación de la WAN y desinstalación | El firewall volvió a la configuración UCI inicial. Se eliminaron las reglas del paquete y se conservó la identidad |
+
+Los destinos privados fueron `192.168.51.10`, `192.168.51.20` y `172.21.4.20`. También se probó la IP Tailscale del router doméstico. Hubo tres tandas de 20 sesiones, cada una con 10 TCP y 10 UDP. Cada sesión verificó 32 intercambios de 1024 bytes y la dirección de origen tras NAT. Las 60 sesiones terminaron sin reintentos de aplicación. El observador de la WAN no recibió paquetes directos destinados a las subredes privadas, al rango de Tailscale ni al destino de salida del perfil completo.
+
+En VPN completa se verificaron 22 respuestas DNS por UDP y TCP, incluidas respuestas negativas. No hubo tráfico directo al puerto 53 en la WAN observada. Con el servicio detenido se bloquearon cuatro consultas. También se probó la recarga de fw3, el cierre forzado del cliente, el bloqueo de ambos puentes y el reinicio por procd.
+
+| Memoria del proceso MIPS | Solo casa | VPN completa | Presupuesto |
+|---|---:|---:|---:|
+| RSS máximo muestreado en reposo | 6664 KiB | 6696 KiB | 8192 KiB |
+| RSS máximo muestreado bajo carga | 6664 KiB | 6696 KiB | 20480 KiB |
+| Pico registrado por el kernel (VmHWM) | 6684 KiB | 6712 KiB | 25600 KiB |
+
+Las cifras corresponden al proceso del túnel. El kernel, los búferes y otros servicios consumen memoria adicional. La prueba de tráfico usó el cliente oficial de Linux 1.106.6 en casa, Headscale 0.29.8 para el registro y una variante MIPS configurada únicamente para ese control de laboratorio. El servidor DERP de la prueba permaneció inaccesible. La revisión 0.7.2-2 corrigió un cierre al intentar contactarlo. Falta comprobar el funcionamiento en una red que solo admita retransmisión.
+
+El [IPK 0.7.2-2 de GitHub Actions](https://github.com/juancgomezm-s/tailscale-rs/actions/runs/49735685251) pesa 2,372,638 bytes. Su SHA-256 es `24b824cbf9fe4a8ceca93ec6a57173354fccc9c54ca34e9a3151a49f072a2935`. En dos arranques MIPS completó DNS, HTTPS y el intercambio Noise con el control oficial, con picos de 4588 y 4608 KiB. El mismo IPK pasó instalación y arranque local sin conexión, bloqueo y reversión. No incluye el control de laboratorio. No se registró ningún nodo en la cuenta personal. Quedan por probar el Opal físico, la radio WiFi y los servicios reales del NAS y de la laptop.
+
 ## Resultados de la fase 6 en VM
 
 El ensayo del 15 de diciembre usó la topología de dos máquinas descrita abajo y una tercera ejecución de arranque en frío. En el extremo del Exit Node se usó dnsmasq 2.91 con registros de una zona de prueba. Los clientes de br-lan y br-guest son espacios de nombres conectados por veth. El ensayo no incluye radio WiFi, memoria de flash física ni servicios adicionales del fabricante.
