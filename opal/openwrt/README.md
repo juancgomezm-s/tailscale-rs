@@ -1,6 +1,6 @@
 # Fase 7.2 · Opal GL-SFT1200 con GL.iNet 4.8.5
 
-**Paquete piloto 0.7.2-1.** El cliente del Opal traduce el origen de las conexiones al entrar en el túnel. Desde Tailscale se ve la identidad del Opal. El NAS y la laptop personal conservan sus propios permisos y credenciales. Limita el acceso a la WiFi principal a equipos de confianza. No se ha probado el hardware físico ni se ha registrado el router en una cuenta personal.
+**Paquete piloto 0.7.2-2.** El cliente del Opal traduce el origen de las conexiones al entrar en el túnel. Desde Tailscale se ve la identidad del Opal. El NAS y la laptop personal conservan sus propios permisos y credenciales. Limita el acceso a la WiFi principal a equipos de confianza. No se ha probado el hardware físico ni se ha registrado el router en una cuenta personal.
 
 ## Modos de operación
 
@@ -36,7 +36,7 @@ df -k /usr
 grep -E 'MemAvailable|SwapTotal' /proc/meminfo
 cd /tmp
 sha256sum -c SHA256SUMS
-opkg install ./opal-rs_0.7.2-1_mips_siflower.ipk
+opkg install ./opal-rs_0.7.2-2_mips_siflower.ipk
 opalctl status
 opalctl diagnose
 ```

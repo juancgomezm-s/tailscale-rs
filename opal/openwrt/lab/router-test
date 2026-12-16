@@ -184,6 +184,7 @@ ip netns exec lan /check tcp 203.0.113.2 1
 echo REVOKED_OK
 echo restore | nc 10.77.0.1 9195
 probe phone 192.168.51.20
+[ "$(cat "$run/pid")" = "$before" ]
 echo RESTORED_OK
 sample full_idle
 load_private full
@@ -230,6 +231,7 @@ ip netns exec guest /check tcp 203.0.113.2 1
 ip netns exec guest /dns tcp 192.168.9.1 ok
 ip netns exec phone /check udp 192.168.51.2 1 192.168.51.10
 blocked guest 192.168.51.10
+[ "$(cat "$run/pid")" = "$before" ]
 echo RELOAD_OK
 kill -9 "$pid"
 sleep 1

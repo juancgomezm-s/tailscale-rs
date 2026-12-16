@@ -28,7 +28,7 @@ jobs:
       - name: Keep only the verified package, checksums and measurements
         run: |
           mkdir -p "$RUNNER_TEMP/opal-verified"
-          cp target/mipsel-unknown-linux-musl/opal/opal-rs_0.7.2-1_mips_siflower.ipk "$RUNNER_TEMP/opal-verified/"
+          cp target/mipsel-unknown-linux-musl/opal/opal-rs_0.7.2-2_mips_siflower.ipk "$RUNNER_TEMP/opal-verified/"
           cp target/opal-control.txt "$RUNNER_TEMP/opal-verified/Resultados.txt"
           cp opal/official/actions/LEEME.md "$RUNNER_TEMP/opal-verified/"
           cd "$RUNNER_TEMP/opal-verified"

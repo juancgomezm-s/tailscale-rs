@@ -69,6 +69,31 @@ impl Uniderp {
 }
 
 async fn start_runner(mut runner: Runner) {
+    // Direct WireGuard paths remain usable while the selected relay is down.
+    // Do not retain a backlog of stale datagrams on a small router.
+    #[cfg(all(feature = "opal-tun", target_os = "linux"))]
+    if crate::gateway::MODE.get().is_some() {
+        let mut delay = 1;
+        loop {
+            let started = Instant::now();
+            let Err(e) = runner.run().await else { return };
+            tracing::warn!(error = %e, region_id = %runner.region_id, "DERP unavailable");
+            if started.elapsed() >= Duration::from_secs(30) {
+                delay = 1;
+            }
+            let retry = tokio::time::sleep(Duration::from_secs(delay));
+            tokio::pin!(retry);
+            let mut rx = runner.from_dataplane.lock().await;
+            loop {
+                tokio::select! {
+                    biased;
+                    _ = &mut retry => break,
+                    packet = rx.recv() => if packet.is_none() { return; },
+                }
+            }
+            delay = (delay * 2).min(30);
+        }
+    }
     if let Err(e) = runner.run().await {
         tracing::error!(error = %e, region_id = %runner.region_id, "running derp client");
     }

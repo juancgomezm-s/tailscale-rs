@@ -34,7 +34,10 @@ pub struct Client<Io> {
 pub async fn connect<'c>(
     region: impl IntoIterator<Item = &'c ServerConnInfo>,
 ) -> Result<Option<DefaultIo>, Error> {
-    let Some((conn, _, addr)) = crate::dial::dial_region_tls(region).await.unwrap() else {
+    let Some((conn, _, addr)) = crate::dial::dial_region_tls(region)
+        .await
+        .map_err(std::io::Error::other)?
+    else {
         return Ok(None);
     };
 
@@ -214,7 +217,9 @@ impl Client<DefaultIo> {
         region: impl IntoIterator<Item = &'c ServerConnInfo>,
         node_keypair: &NodeKeyPair,
     ) -> Result<Self, Error> {
-        let conn = connect(region).await?.unwrap();
+        let conn = connect(region).await?.ok_or_else(|| {
+            std::io::Error::new(std::io::ErrorKind::NotConnected, "no reachable DERP server")
+        })?;
 
         Client::handshake(conn, node_keypair).await
     }
@@ -313,5 +318,18 @@ where
             .recv_one()
             .await
             .map(|(k, pkt)| (DynEndpoint::derp(k), [pkt]))]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn unavailable_region_is_recoverable() {
+        let result = DefaultClient::connect([], &NodeKeyPair::random()).await;
+        assert!(
+            matches!(result, Err(Error::IoFailure(e)) if e.kind() == std::io::ErrorKind::NotConnected)
+        );
     }
 }
